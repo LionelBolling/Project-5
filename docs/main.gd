@@ -96,14 +96,14 @@ const RARITY_COLS := {
 const ITEM_DB := {
 	# Common Items (3g base)
 	"Sword": {"rarity": "common", "cost": 3, "tiers": [
-		{"ad": 10.0, "d": "+10 AD"},
-		{"ad": 24.0, "d": "+24 AD"},
-		{"ad": 55.0, "d": "+55 AD"}
+		{"ad": 10.0, "d": "+10 Attack Damage"},
+		{"ad": 24.0, "d": "+24 Attack Damage"},
+		{"ad": 55.0, "d": "+55 Attack Damage"}
 	]},
 	"Vest": {"rarity": "common", "cost": 3, "tiers": [
-		{"hp": 150.0, "d": "+150 HP"},
-		{"hp": 350.0, "d": "+350 HP"},
-		{"hp": 750.0, "d": "+750 HP"}
+		{"hp": 150.0, "d": "+150 Health"},
+		{"hp": 350.0, "d": "+350 Health"},
+		{"hp": 750.0, "d": "+750 Health"}
 	]},
 	"Chainmail": {"rarity": "common", "cost": 3, "tiers": [
 		{"armor": 30.0, "d": "+30 Armor"},
@@ -111,21 +111,21 @@ const ITEM_DB := {
 		{"armor": 150.0, "d": "+150 Armor"}
 	]},
 	"Null Cloak": {"rarity": "common", "cost": 3, "tiers": [
-		{"mr": 30.0, "d": "+30 MR"},
-		{"mr": 70.0, "d": "+70 MR"},
-		{"mr": 150.0, "d": "+150 MR"}
+		{"mr": 30.0, "d": "+30 Magic Resist"},
+		{"mr": 70.0, "d": "+70 Magic Resist"},
+		{"mr": 150.0, "d": "+150 Magic Resist"}
 	]},
 	"Swift Blade": {"rarity": "common", "cost": 3, "tiers": [
-		{"as": 0.20, "d": "+20% Attack Spd"},
-		{"as": 0.45, "d": "+45% Attack Spd"},
-		{"as": 0.95, "d": "+95% Attack Spd"}
+		{"as": 0.20, "d": "+20% Attack Speed"},
+		{"as": 0.45, "d": "+45% Attack Speed"},
+		{"as": 0.95, "d": "+95% Attack Speed"}
 	]},
 
 	# Uncommon Items (4g base)
 	"Amp": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"pad": 0.20, "d": "+20% AD"},
-		{"pad": 0.45, "d": "+45% AD"},
-		{"pad": 0.95, "d": "+95% AD"}
+		{"pad": 0.20, "d": "+20% Attack Damage"},
+		{"pad": 0.45, "d": "+45% Attack Damage"},
+		{"pad": 0.95, "d": "+95% Attack Damage"}
 	]},
 	"Reinforced Plate": {"rarity": "uncommon", "cost": 4, "tiers": [
 		{"parmor": 0.25, "d": "+25% Armor"},
@@ -133,86 +133,86 @@ const ITEM_DB := {
 		{"parmor": 1.10, "d": "+110% Armor"}
 	]},
 	"Rune Cloak": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"pmr": 0.25, "d": "+25% MR"},
-		{"pmr": 0.55, "d": "+55% MR"},
-		{"pmr": 1.10, "d": "+110% MR"}
+		{"pmr": 0.25, "d": "+25% Magic Resist"},
+		{"pmr": 0.55, "d": "+55% Magic Resist"},
+		{"pmr": 1.10, "d": "+110% Magic Resist"}
 	]},
 	"Longbow": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"rng": 1.0, "d": "+1 Tile Range"},
-		{"rng": 1.0, "d": "+1 Tile Range"},
-		{"rng": 2.0, "d": "+2 Tiles Range"}
+		{"rng": 1.0, "d": "+1 Attack Range"},
+		{"rng": 1.0, "d": "+1 Attack Range"},
+		{"rng": 2.0, "d": "+2 Attack Range"}
 	]},
 	"Orb": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"mana": 40.0, "d": "+40 Start Mana"},
-		{"mana": 70.0, "d": "+70 Start Mana"},
-		{"mana": 100.0, "d": "+100 Start Mana"}
+		{"mana": 40.0, "d": "+40 Starting Mana"},
+		{"mana": 70.0, "d": "+70 Starting Mana"},
+		{"mana": 100.0, "d": "+100 Starting Mana"}
 	]},
 	"Catalyst": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"mana_hit": 5.0, "d": "+5 Mana on Atk"},
-		{"mana_hit": 10.0, "d": "+10 Mana on Atk"},
-		{"mana_hit": 18.0, "d": "+18 Mana on Atk"}
+		{"mana_hit": 5.0, "d": "+5 Mana per attack"},
+		{"mana_hit": 10.0, "d": "+10 Mana per attack"},
+		{"mana_hit": 18.0, "d": "+18 Mana per attack"}
 	]},
 	"Mana Ward": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"mana_taken": 5.0, "d": "+5 Mana on Hit"},
-		{"mana_taken": 10.0, "d": "+10 Mana on Hit"},
-		{"mana_taken": 18.0, "d": "+18 Mana on Hit"}
+		{"mana_taken": 5.0, "d": "+5 Mana when hit"},
+		{"mana_taken": 10.0, "d": "+10 Mana when hit"},
+		{"mana_taken": 18.0, "d": "+18 Mana when hit"}
 	]},
 	"Leech": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"leech": 0.20, "d": "20% Lifesteal"},
-		{"leech": 0.40, "d": "40% Lifesteal"},
-		{"leech": 0.75, "d": "75% Lifesteal"}
+		{"leech": 0.20, "d": "+20% Lifesteal"},
+		{"leech": 0.40, "d": "+40% Lifesteal"},
+		{"leech": 0.75, "d": "+75% Lifesteal"}
 	]},
 	"Warhorn": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"warhorn": 0.15, "d": "Aura: +15% Stats"},
-		{"warhorn": 0.25, "d": "Aura: +25% Stats"},
-		{"warhorn": 0.45, "d": "Aura: +45% Stats"}
+		{"warhorn": 0.15, "d": "Aura: +15% Attack Speed to nearby allies"},
+		{"warhorn": 0.25, "d": "Aura: +25% Attack Speed to nearby allies"},
+		{"warhorn": 0.45, "d": "Aura: +45% Attack Speed to nearby allies"}
 	]},
 	"Sunder Dagger": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"sunder": 0.20, "d": "HBTU: -20% Resists"},
-		{"sunder": 0.35, "d": "HBTU: -35% Resists"},
-		{"sunder": 0.55, "d": "HBTU: -55% Resists"}
+		{"sunder": 0.20, "d": "Attacks shred 20% enemy resists"},
+		{"sunder": 0.35, "d": "Attacks shred 35% enemy resists"},
+		{"sunder": 0.55, "d": "Attacks shred 55% enemy resists"}
 	]},
 	"Frost Shard": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"frost": 0.25, "d": "HBTU: -25% AS"},
-		{"frost": 0.40, "d": "HBTU: -40% AS"},
-		{"frost": 0.60, "d": "HBTU: -60% AS"}
+		{"frost": 0.25, "d": "Attacks slow enemy Attack Speed by 25%"},
+		{"frost": 0.40, "d": "Attacks slow enemy Attack Speed by 40%"},
+		{"frost": 0.60, "d": "Attacks slow enemy Attack Speed by 60%"}
 	]},
 	"Thorn Carapace": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"thorn": 0.20, "d": "ATU: Attacker -20% AS"},
-		{"thorn": 0.35, "d": "ATU: Attacker -35% AS"},
-		{"thorn": 0.50, "d": "ATU: Attacker -50% AS"}
+		{"thorn": 0.20, "d": "Attackers lose 20% Attack Speed"},
+		{"thorn": 0.35, "d": "Attackers lose 35% Attack Speed"},
+		{"thorn": 0.50, "d": "Attackers lose 50% Attack Speed"}
 	]},
 	"Sunfire Cloak": {"rarity": "uncommon", "cost": 4, "tiers": [
-		{"sunfire": 0.03, "hp": 100.0, "d": "Aura: 3% Burn+Antiheal"},
-		{"sunfire": 0.05, "hp": 250.0, "d": "Aura: 5% Burn+Antiheal"},
-		{"sunfire": 0.08, "hp": 500.0, "d": "Aura: 8% Burn+Antiheal"}
+		{"sunfire": 0.03, "hp": 100.0, "d": "Aura: Burn nearby enemies for 3% HP/s"},
+		{"sunfire": 0.05, "hp": 250.0, "d": "Aura: Burn nearby enemies for 5% HP/s"},
+		{"sunfire": 0.08, "hp": 500.0, "d": "Aura: Burn nearby enemies for 8% HP/s"}
 	]},
 
 	# Rare Items (6g base)
 	"Thunder Charm": {"rarity": "rare", "cost": 6, "tiers": [
-		{"thunder": 60.0, "d": "On-Hit: 60 Magic (3s CD)"},
-		{"thunder": 140.0, "d": "On-Hit: 140 Magic"},
-		{"thunder": 260.0, "d": "On-Hit: 260 Magic"}
+		{"thunder": 60.0, "d": "Attacks deal 60 bonus magic damage"},
+		{"thunder": 140.0, "d": "Attacks deal 140 bonus magic damage"},
+		{"thunder": 260.0, "d": "Attacks deal 260 bonus magic damage"}
 	]},
 	"Bramble Mail": {"rarity": "rare", "cost": 6, "tiers": [
-		{"bramble": 0.35, "armor": 40.0, "d": "ATU: Reflect 35% Dmg"},
-		{"bramble": 0.65, "armor": 90.0, "d": "ATU: Reflect 65% Dmg"},
-		{"bramble": 1.00, "armor": 180.0, "d": "ATU: Reflect 100% Dmg"}
+		{"bramble": 0.35, "armor": 40.0, "d": "When hit: reflect 35% damage taken"},
+		{"bramble": 0.65, "armor": 90.0, "d": "When hit: reflect 65% damage taken"},
+		{"bramble": 1.00, "armor": 180.0, "d": "When hit: reflect 100% damage taken"}
 	]},
 	"Giant Slayer": {"rarity": "rare", "cost": 6, "tiers": [
-		{"gs_base": 0.20, "gs_giant": 0.50, "ad": 10.0, "d": "+20% Dmg (+50% vs Tank)"},
-		{"gs_base": 0.35, "gs_giant": 0.75, "ad": 25.0, "d": "+35% Dmg (+75% vs Tank)"},
-		{"gs_base": 0.55, "gs_giant": 1.20, "ad": 55.0, "d": "+55% Dmg (+120% vs Tank)"}
+		{"gs_base": 0.20, "gs_giant": 0.50, "ad": 10.0, "d": "+20% Damage (+50% vs high HP)"},
+		{"gs_base": 0.35, "gs_giant": 0.75, "ad": 25.0, "d": "+35% Damage (+75% vs high HP)"},
+		{"gs_base": 0.55, "gs_giant": 1.20, "ad": 55.0, "d": "+55% Damage (+120% vs high HP)"}
 	]},
 	"Barrier Gem": {"rarity": "rare", "cost": 6, "tiers": [
-		{"barrier": 0.35, "hp": 100.0, "d": "Shield 35% HP at <30%"},
-		{"barrier": 0.60, "hp": 250.0, "d": "Shield 60% HP at <30%"},
-		{"barrier": 1.00, "hp": 500.0, "d": "Shield 100% HP at <30%"}
+		{"barrier": 0.35, "hp": 100.0, "d": "Gain 35% HP shield below 30% HP"},
+		{"barrier": 0.60, "hp": 250.0, "d": "Gain 60% HP shield below 30% HP"},
+		{"barrier": 1.00, "hp": 500.0, "d": "Gain 100% HP shield below 30% HP"}
 	]},
 	"Sorcerer's Crown": {"rarity": "rare", "cost": 6, "tiers": [
-		{"ap": 35.0, "crit": 0.25, "spell_crit": true, "d": "+35 AP, Spell Crit"},
-		{"ap": 75.0, "crit": 0.40, "spell_crit": true, "d": "+75 AP, Spell Crit"},
-		{"ap": 140.0, "crit": 0.60, "spell_crit": true, "d": "+140 AP, Spell Crit"}
+		{"ap": 35.0, "crit": 0.25, "spell_crit": true, "d": "+35 Ability Power; spells can crit"},
+		{"ap": 75.0, "crit": 0.40, "spell_crit": true, "d": "+75 Ability Power; spells can crit"},
+		{"ap": 140.0, "crit": 0.60, "spell_crit": true, "d": "+140 Ability Power; spells can crit"}
 	]}
 }
 
@@ -1952,7 +1952,7 @@ func _draw():
 			var stars = "*".repeat(it.t)
 			var lbl = "%s %s (%dg)" % [it.n, stars, it.cost]
 			T(r.position + Vector2(10, 15), lbl, 12, INK)
-			T(r.position + Vector2(10, 27), get_it_desc(it.n, it.t), 10, col.darkened(0.2))
+			T(r.position + Vector2(10, 27), get_it_desc(it.n, it.t), 10, col.darkened(0.2), 200.0)
 		else:
 			T(r.position + Vector2(10, 20), "sold", 13, INK)
 		if practice and (tutorial_step != Tutorial.BUY_ITEM or i != 0):
