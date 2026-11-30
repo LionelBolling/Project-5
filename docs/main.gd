@@ -77,6 +77,7 @@ const REROLL_CARD_TIME := 0.42
 const REROLL_CARD_STAGGER := 0.055
 const REROLL_FLIP_POINT := 0.48
 const REROLL_DURATION := REROLL_CARD_TIME + 4.0 * REROLL_CARD_STAGGER
+const SCENERY_FRAME_INTERVAL := 1.0 / 20.0
 enum Battlefield { FOREST, CASTLE, BEACH, VOLCANO }
 enum TerrainColor { SKY, GROUND, ENEMY_TILE, PLAYER_TILE, GRID, HOVER, RIM }
 const BATTLEFIELD_NAMES := ["Forest Clearing", "Castle Courtyard", "Tidewater Beach", "Volcanic Basin"]
@@ -288,6 +289,12 @@ var aura_timer := 0.0
 var mouse_pos := Vector2.ZERO
 var projectiles := []
 var hover_amounts := {}
+var board_hover_rects: Dictionary[Rect2, bool] = {}
+var battlefield_backdrop: Node2D
+var battlefield_grid: Node2D
+var drawn_battlefield := -1
+var scenery_refresh_time := 0.0
+var shop_stat_labels: Dictionary[String, Vector2i] = {}
 var pressed_rect := Rect2()
 var press_time := 0.0
 
@@ -319,6 +326,16 @@ func spawn_projectile(from_pos: Vector2, to_pos: Vector2, u_name: String):
 	})
 
 func _ready():
+	battlefield_backdrop = Node2D.new()
+	battlefield_backdrop.show_behind_parent = true
+	battlefield_backdrop.hide()
+	battlefield_backdrop.draw.connect(draw_battlefield_backdrop)
+	add_child(battlefield_backdrop)
+	battlefield_grid = Node2D.new()
+	battlefield_grid.show_behind_parent = true
+	battlefield_grid.hide()
+	battlefield_grid.draw.connect(draw_battlefield_grid)
+	add_child(battlefield_grid)
 	randomize()
 	hover_amounts[GUIDE_MODEL] = 0.0
 	hover_amounts[GUIDE_BUBBLE] = 0.0
@@ -335,7 +352,9 @@ func _ready():
 		hover_amounts[btn_rect(i)] = 0.0
 	for y in range(3, ROWS):
 		for x in COLS:
-			hover_amounts[Rect2(BO + Vector2(x, y) * CELL, Vector2(CELL, CELL))] = 0.0
+			var rect := Rect2(BO + Vector2(x, y) * CELL, Vector2(CELL, CELL))
+			board_hover_rects[rect] = true
+			hover_amounts[rect] = 0.0
 	roll_shop()
 	roll_item_shop()
 	shop[0] = {"n": "Archer", "t": 1, "r": true, "s": 1, "it": []}
@@ -424,8 +443,6 @@ func stats(d):
 		"effects": effects
 	}
 
-func u_hp(d): return stats(d).hp
-func u_ad(d): return stats(d).ad
 func item_btn_rect(i): return Rect2(20, 410 + i * 36, 220, 32)
 func item_slot_rect(i): return Rect2(900 + (i % 4) * 58, 372 + (i / 4) * 58, 52, 52)
 func card_rect(i): return Rect2(250 + i * 150, 530, 140, 120)
@@ -996,10 +1013,10 @@ func start_battle():
 
 func nearest(u):
 	var best = null
-	var bd = 9999.0
+	var bd := INF
 	for e in units:
 		if e.team != u.team and e.hp > 0:
-			var d = u.pos.distance_to(e.pos)
+			var d = u.pos.distance_squared_to(e.pos)
 			if d < bd:
 				bd = d
 				best = e
@@ -1011,10 +1028,13 @@ func pop(p, s, c):
 func _process(dt):
 	if title_open:
 		var over_play := TITLE_PLAY.has_point(get_viewport().get_mouse_position())
-		title_hover = move_toward(title_hover, 1.0 if over_play else 0.0, dt * 7.0)
-		queue_redraw()
+		var next_hover := move_toward(title_hover, 1.0 if over_play else 0.0, dt * 7.0)
+		if next_hover != title_hover:
+			title_hover = next_hover
+			queue_redraw()
 		return
 	if phase == "combat": sim(dt)
+	update_battlefield_layers(dt)
 	if qte == null:
 		notification_time = maxf(0.0, notification_time - dt)
 	loot_warning_time = maxf(0.0, loot_warning_time - dt)
@@ -1022,22 +1042,27 @@ func _process(dt):
 	reroll_age = minf(reroll_age + dt, REROLL_DURATION)
 	mouse_pos = get_viewport().get_mouse_position()
 	var can_hover: bool = phase == "prep" and get_viewport().get_visible_rect().has_point(mouse_pos)
+	var board_pointer := unproject_board(mouse_pos)
 	for rect in hover_amounts:
 		var active := can_hover
 		if rect == SKIP_TUTORIAL:
 			active = tutorial_step != Tutorial.DONE
-		var target := 1.0 if active and pointer_hits(rect, mouse_pos) else 0.0
+		var point := board_pointer if board_hover_rects.has(rect) else mouse_pos
+		var target := 1.0 if active and rect.has_point(point) else 0.0
 		hover_amounts[rect] = move_toward(hover_amounts[rect], target, dt * 7.0)
-	for t in texts: t.t -= dt
-	texts = texts.filter(func(t): return t.t > 0)
-	for cell in placement_effects.keys():
-		var age := placement_effects[cell] + float(dt)
-		if phase != "prep" or age >= PLACEMENT_EFFECT_TIME:
-			placement_effects.erase(cell)
-		else:
-			placement_effects[cell] = age
-	for p in projectiles: p.t += dt
-	projectiles = projectiles.filter(func(p): return p.t < p.dur)
+	if not texts.is_empty():
+		for t in texts: t.t -= dt
+		texts = texts.filter(func(t): return t.t > 0)
+	if not placement_effects.is_empty():
+		for cell in placement_effects.keys():
+			var age := placement_effects[cell] + float(dt)
+			if phase != "prep" or age >= PLACEMENT_EFFECT_TIME:
+				placement_effects.erase(cell)
+			else:
+				placement_effects[cell] = age
+	if not projectiles.is_empty():
+		for p in projectiles: p.t += dt
+		projectiles = projectiles.filter(func(p): return p.t < p.dur)
 	queue_redraw()
 
 func apply_damage(victim, attacker, raw_dmg, is_magic) -> float:
@@ -1119,11 +1144,12 @@ func sim(dt):
 
 	for u in units:
 		if u.hp <= 0: continue
-		for k in u.internal_cds.keys():
+		for k in u.internal_cds:
 			u.internal_cds[k] = maxf(0.0, u.internal_cds[k] - dt)
-		for deb in u.debuffs:
-			deb.t -= dt
-		u.debuffs = u.debuffs.filter(func(d): return d.t > 0)
+		if not u.debuffs.is_empty():
+			for deb in u.debuffs:
+				deb.t -= dt
+			u.debuffs = u.debuffs.filter(func(d): return d.t > 0)
 		if u.attack_anim > 0.0:
 			u.attack_anim = maxf(0.0, u.attack_anim - dt)
 			if u.attack_anim <= 0.0:
@@ -1145,7 +1171,8 @@ func sim(dt):
 			elif deb.type == "as_buff": as_mod += deb.val
 		var attack_cd = 1.25 / maxf(0.25, 1.0 + as_mod)
 
-		if u.pos.distance_to(tgt.pos) <= u.rng + 0.45:
+		var attack_range: float = u.rng + 0.45
+		if u.pos.distance_squared_to(tgt.pos) <= attack_range * attack_range:
 			u.facing = 1.0 if (tgt.pos.x >= u.pos.x) else -1.0
 			u.cd -= dt
 			if u.cd <= 0:
@@ -1316,17 +1343,19 @@ func battlefield_theme() -> int:
 func T(p, s, size = 16, col = INK, w = -1.0, al = HORIZONTAL_ALIGNMENT_LEFT):
 	draw_string(ThemeDB.fallback_font, p, s, al, w, size, col)
 
-func draw_gold_star(center: Vector2, radius: float, is_filled = true):
+func draw_gold_star(center: Vector2, radius: float, is_filled = true, canvas: CanvasItem = null):
+	if canvas == null:
+		canvas = self
 	var pts = PackedVector2Array()
 	for i in 10:
 		var a = -PI * 0.5 + i * (PI / 5.0)
 		var r = radius if (i % 2 == 0) else (radius * 0.42)
 		pts.append(center + Vector2(cos(a), sin(a)) * r)
 	if is_filled:
-		draw_colored_polygon(pts, Color("f7c828"))
-		draw_circle(center + Vector2(0, -radius * 0.28), radius * 0.18, Color("fff8c8"))
+		canvas.draw_colored_polygon(pts, Color("f7c828"))
+		canvas.draw_circle(center + Vector2(0, -radius * 0.28), radius * 0.18, Color("fff8c8"))
 	pts.append(pts[0])
-	draw_polyline(pts, Color("8a5b00"), 1.2)
+	canvas.draw_polyline(pts, Color("8a5b00"), 1.2)
 
 func draw_unit_stars(center: Vector2, count: int, sz: float = 6.0):
 	var spacing = sz * 2.1
@@ -1589,11 +1618,13 @@ func press_strength(rect: Rect2) -> float:
 func animated_rect(rect: Rect2, lift: float) -> Rect2:
 	return Rect2(rect.position + Vector2(0, press_strength(rect) * 3.0 - hover_strength(rect) * lift), rect.size)
 
-func draw_paper_panel(rect: Rect2, fill: Color, edge: Color, shadow_height: float = 3.0):
-	draw_rect(Rect2(rect.position + Vector2(0, shadow_height), rect.size), Color(INK, 0.20))
-	draw_rect(rect, fill)
-	draw_rect(rect, edge, false, 1.0)
-	draw_line(rect.position + Vector2(2, 2), rect.position + Vector2(rect.size.x - 2, 2), Color(PAPER_HIGHLIGHT, 0.56))
+func draw_paper_panel(rect: Rect2, fill: Color, edge: Color, shadow_height: float = 3.0, canvas: CanvasItem = null):
+	if canvas == null:
+		canvas = self
+	canvas.draw_rect(Rect2(rect.position + Vector2(0, shadow_height), rect.size), Color(INK, 0.20))
+	canvas.draw_rect(rect, fill)
+	canvas.draw_rect(rect, edge, false, 1.0)
+	canvas.draw_line(rect.position + Vector2(2, 2), rect.position + Vector2(rect.size.x - 2, 2), Color(PAPER_HIGHLIGHT, 0.56))
 
 func draw_shop_price(rect: Rect2, cost: int, available: bool):
 	var fill := Color("F7D487") if available else Color("E8C2AF")
@@ -1672,8 +1703,13 @@ func draw_unit_shop():
 			draw_arc(portrait, 27, 0, TAU, 32, Color(frame, 0.46), 1.0, true)
 			draw_fantasy_unit(portrait + Vector2(0, 3), offer, 0, "idle", idle + i, 0.0, 1.0, false)
 			T(r.position + Vector2(71, 47), "Ranged" if offer.r else "Melee", 12)
-			T(r.position + Vector2(71, 64), "%d HP" % u_hp(offer), 11)
-			T(r.position + Vector2(71, 79), "%d AD" % u_ad(offer), 11)
+			var offer_name: String = offer.n
+			if not shop_stat_labels.has(offer_name):
+				var base = stats(offer)
+				shop_stat_labels[offer_name] = Vector2i(int(base.hp), int(base.ad))
+			var labels := shop_stat_labels[offer_name]
+			T(r.position + Vector2(71, 64), "%d HP" % labels.x, 11)
+			T(r.position + Vector2(71, 79), "%d AD" % labels.y, 11)
 			var affordable: bool = gold >= offer.t
 			var footprint := "2 tiles" if unit_width(offer) == 2 else "1 tile"
 			var caption := "Bench full" if bench_full else ("Need gold" if not affordable else footprint)
@@ -1866,13 +1902,15 @@ func board_corners(rect: Rect2) -> PackedVector2Array:
 		project_board(Vector2(rect.position.x, rect.end.y))
 	])
 
-func draw_board_rect(rect: Rect2, color: Color, width: float = 0.0):
+func draw_board_rect(rect: Rect2, color: Color, width: float = 0.0, canvas: CanvasItem = null):
+	if canvas == null:
+		canvas = self
 	var corners := board_corners(rect)
 	if width > 0.0:
 		corners.append(corners[0])
-		draw_polyline(corners, color, width, true)
+		canvas.draw_polyline(corners, color, width, true)
 	else:
-		draw_colored_polygon(corners, color)
+		canvas.draw_colored_polygon(corners, color)
 
 func draw_board_base(field: Rect2, rim_color: Color):
 	var rim := field.grow(7.0)
@@ -1880,18 +1918,18 @@ func draw_board_base(field: Rect2, rim_color: Color):
 	var depth := Vector2(0, 13)
 	for i in range(4, 0, -1):
 		var spread := Vector2(i * 3.0, i * 2.0)
-		draw_colored_polygon(PackedVector2Array([
+		battlefield_backdrop.draw_colored_polygon(PackedVector2Array([
 			corners[0] + Vector2(-spread.x, 6),
 			corners[1] + Vector2(spread.x, 6),
 			corners[2] + depth + spread,
 			corners[3] + depth + Vector2(-spread.x, spread.y)
 		]), Color("20281B", 0.11))
-	draw_colored_polygon(PackedVector2Array([
+	battlefield_backdrop.draw_colored_polygon(PackedVector2Array([
 		corners[3], corners[2], corners[2] + depth, corners[3] + depth
 	]), rim_color.darkened(0.28))
-	draw_line(corners[3] + depth * 0.68, corners[2] + depth * 0.68, rim_color.lightened(0.08), 1.0, true)
-	draw_board_rect(rim, rim_color)
-	draw_board_rect(rim.grow(-2.0), rim_color.lightened(0.32), 1.0)
+	battlefield_backdrop.draw_line(corners[3] + depth * 0.68, corners[2] + depth * 0.68, rim_color.lightened(0.08), 1.0, true)
+	draw_board_rect(rim, rim_color, 0.0, battlefield_backdrop)
+	draw_board_rect(rim.grow(-2.0), rim_color.lightened(0.32), 1.0, battlefield_backdrop)
 
 func unit_footprint(cell: Vector2, unit: Dictionary) -> Rect2:
 	return Rect2(BO + cell * CELL, Vector2(unit_width(unit) * CELL, CELL))
@@ -1916,15 +1954,15 @@ func draw_placement_smoke(footprint: Rect2, age: float):
 	draw_set_transform(Vector2.ZERO)
 
 func draw_forest_tree(base: Vector2, height: float, tint: Color):
-	draw_circle(base + Vector2(7, -3), height * 0.28, Color("1D351E", 0.20))
-	draw_rect(Rect2(base - Vector2(3, height * 0.33), Vector2(6, height * 0.33)), Color("65442F"))
+	battlefield_backdrop.draw_circle(base + Vector2(7, -3), height * 0.28, Color("1D351E", 0.20))
+	battlefield_backdrop.draw_rect(Rect2(base - Vector2(3, height * 0.33), Vector2(6, height * 0.33)), Color("65442F"))
 	for layer in range(3):
 		var y := base.y - height * (1.0 - layer * 0.18)
 		var width := height * (0.19 + layer * 0.055)
 		var points := PackedVector2Array([Vector2(base.x, y), Vector2(base.x + width, y + height * 0.44),
 			Vector2(base.x + width * 0.20, y + height * 0.40),
 			Vector2(base.x - width * 0.14, y + height * 0.47), Vector2(base.x - width, y + height * 0.41)])
-		draw_colored_polygon(points, tint.lightened(float(2 - layer) * 0.04))
+		battlefield_backdrop.draw_colored_polygon(points, tint.lightened(float(2 - layer) * 0.04))
 
 func draw_title_screen():
 	draw_texture_rect(TITLE_CAMPFIRE, Rect2(0, 0, 1280, 720), false)
@@ -1938,13 +1976,30 @@ func draw_title_screen():
 	T(play.position + Vector2(20, 35), "Play", 23, INK)
 	T(play.position + Vector2(139, 34), "Enter", 14, Color("573F29"))
 
-func draw_battlefield(theme: int, palette: Array):
+func update_battlefield_layers(delta: float):
+	var theme := battlefield_theme()
+	if theme != drawn_battlefield:
+		drawn_battlefield = theme
+		battlefield_backdrop.show()
+		battlefield_grid.show()
+		battlefield_backdrop.queue_redraw()
+		battlefield_grid.queue_redraw()
+		scenery_refresh_time = 0.0
+	elif theme != Battlefield.CASTLE:
+		scenery_refresh_time += delta
+		if scenery_refresh_time >= SCENERY_FRAME_INTERVAL:
+			scenery_refresh_time = fmod(scenery_refresh_time, SCENERY_FRAME_INTERVAL)
+			battlefield_backdrop.queue_redraw()
+
+func draw_battlefield_backdrop():
+	var theme := drawn_battlefield
+	var palette: Array = BATTLEFIELD_PALETTES[theme]
 	var sky: Color = palette[TerrainColor.SKY]
 	var ground: Color = palette[TerrainColor.GROUND]
 	var edge: Color = palette[TerrainColor.GRID]
-	draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(1280, 0), Vector2(1280, 720), Vector2(0, 720)]),
+	battlefield_backdrop.draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(1280, 0), Vector2(1280, 720), Vector2(0, 720)]),
 		PackedColorArray([sky, sky, ground, ground]))
-	draw_rect(Rect2(8, 8, 1264, 704), Color(edge, 0.55), false, 1.0)
+	battlefield_backdrop.draw_rect(Rect2(8, 8, 1264, 704), Color(edge, 0.55), false, 1.0)
 	match theme:
 		Battlefield.FOREST:
 			draw_forest_surroundings()
@@ -1955,10 +2010,18 @@ func draw_battlefield(theme: int, palette: Array):
 		Battlefield.VOLCANO:
 			draw_volcano_surroundings()
 	draw_board_base(Rect2(BO, Vector2(COLS, ROWS) * CELL), palette[TerrainColor.RIM])
-	draw_paper_panel(Rect2(374, 425, 522, 84), edge.darkened(0.2), edge.darkened(0.45), 4.0)
+	draw_paper_panel(Rect2(374, 425, 522, 84), edge.darkened(0.2), edge.darkened(0.45), 4.0, battlefield_backdrop)
+
+func draw_battlefield_grid():
+	var theme := drawn_battlefield
+	var palette: Array = BATTLEFIELD_PALETTES[theme]
+	for y in ROWS:
+		for x in COLS:
+			var tile := Rect2(BO + Vector2(x, y) * CELL, Vector2(CELL, CELL))
+			draw_battlefield_tile(tile, x, y, theme, palette, battlefield_grid)
 
 func draw_forest_surroundings():
-	draw_rect(Rect2(252, 0, 625, 516), Color("58784B", 0.22))
+	battlefield_backdrop.draw_rect(Rect2(252, 0, 625, 516), Color("58784B", 0.22))
 
 	for i in range(9):
 		var x := 258.0 + float(i % 3) * 28.0
@@ -1971,31 +2034,31 @@ func draw_forest_surroundings():
 		var x := (287.0 if i % 2 == 0 else 856.0) + sin(time * 0.7 + i * 2.4) * 17.0
 		var y := 44.0 + i * 36.0 + cos(time + i) * 9.0
 		var glow := 0.45 + 0.28 * sin(time * 2.3 + i)
-		draw_circle(Vector2(x, y), 5, Color("FFF0A7", glow * 0.24))
-		draw_circle(Vector2(x, y), 1.8, Color("FFF0A7", glow))
+		battlefield_backdrop.draw_circle(Vector2(x, y), 5, Color("FFF0A7", glow * 0.24))
+		battlefield_backdrop.draw_circle(Vector2(x, y), 1.8, Color("FFF0A7", glow))
 
 func draw_castle_surroundings():
 	var mortar := Color("666C85")
 	var stone := Color("9299B0")
-	draw_rect(Rect2(250, 24, 644, 113), stone)
+	battlefield_backdrop.draw_rect(Rect2(250, 24, 644, 113), stone)
 	for row in 5:
 		for column in 16:
 			var brick := Rect2(251 + column * 40 + (row % 2) * 10, 27 + row * 21, 38, 19)
-			draw_rect(brick, stone.lightened(0.04 * ((row + column) % 3)))
-			draw_line(brick.position + Vector2(0, 19), brick.end, Color(mortar, 0.68))
+			battlefield_backdrop.draw_rect(brick, stone.lightened(0.04 * ((row + column) % 3)))
+			battlefield_backdrop.draw_line(brick.position + Vector2(0, 19), brick.end, Color(mortar, 0.68))
 	for tower_x: float in [263.0, 816.0]:
-		draw_rect(Rect2(tower_x + 7, 43, 74, 319), Color("646A85", 0.40))
-		draw_rect(Rect2(tower_x, 39, 74, 309), stone)
+		battlefield_backdrop.draw_rect(Rect2(tower_x + 7, 43, 74, 319), Color("646A85", 0.40))
+		battlefield_backdrop.draw_rect(Rect2(tower_x, 39, 74, 309), stone)
 		for i in 3:
-			draw_rect(Rect2(tower_x + i * 26, 21, 20, 30), stone.lightened(0.14))
+			battlefield_backdrop.draw_rect(Rect2(tower_x + i * 26, 21, 20, 30), stone.lightened(0.14))
 		for y in range(68, 347, 23):
-			draw_line(Vector2(tower_x, y), Vector2(tower_x + 74, y), Color(mortar, 0.58))
-		draw_rect(Rect2(tower_x + 29, 68, 16, 34), Color("43485F"))
+			battlefield_backdrop.draw_line(Vector2(tower_x, y), Vector2(tower_x + 74, y), Color(mortar, 0.58))
+		battlefield_backdrop.draw_rect(Rect2(tower_x + 29, 68, 16, 34), Color("43485F"))
 		var banner := Vector2(tower_x + 37, 128)
-		draw_line(banner + Vector2(-25, 0), banner + Vector2(25, 0), Color("E9BA72"), 3.0)
-		draw_colored_polygon(PackedVector2Array([banner + Vector2(-19, 2), banner + Vector2(19, 2),
+		battlefield_backdrop.draw_line(banner + Vector2(-25, 0), banner + Vector2(25, 0), Color("E9BA72"), 3.0)
+		battlefield_backdrop.draw_colored_polygon(PackedVector2Array([banner + Vector2(-19, 2), banner + Vector2(19, 2),
 			banner + Vector2(19, 74), banner + Vector2(0, 62), banner + Vector2(-19, 74)]), Color("793D59"))
-		draw_gold_star(banner + Vector2(0, 29), 10.0)
+		draw_gold_star(banner + Vector2(0, 29), 10.0, true, battlefield_backdrop)
 
 func draw_beach_surroundings():
 	var time := Time.get_ticks_msec() * 0.001
@@ -2007,80 +2070,80 @@ func draw_beach_surroundings():
 		coast.append(Vector2(x, y))
 	for i in range(coast.size() - 1, -1, -1):
 		sea.append(coast[i])
-	draw_colored_polygon(sea, Color("6FBCB3"))
-	draw_polyline(coast, Color("FFF6DF"), 4.0, true)
+	battlefield_backdrop.draw_colored_polygon(sea, Color("6FBCB3"))
+	battlefield_backdrop.draw_polyline(coast, Color("FFF6DF"), 4.0, true)
 	for i in 22:
 		var x := float((i * 97 + 31) % 1270)
 		var y := float(22 + (i * 31) % 83) + sin(time + i) * 2.5
-		draw_line(Vector2(x, y), Vector2(x + 15 + (i % 4) * 6, y), Color("D7F5EA", 0.62), 1.5, true)
+		battlefield_backdrop.draw_line(Vector2(x, y), Vector2(x + 15 + (i % 4) * 6, y), Color("D7F5EA", 0.62), 1.5, true)
 	for palm in [Vector2(301, 350), Vector2(854, 326), Vector2(286, 477), Vector2(860, 445)]:
 		var crown: Vector2 = palm + Vector2(11, -66)
-		draw_line(palm, crown, Color("846044"), 7.0, true)
+		battlefield_backdrop.draw_line(palm, crown, Color("846044"), 7.0, true)
 		for i in 5:
 			var angle := -PI + i * PI / 4.0
 			var tip := crown + Vector2.from_angle(angle) * 32.0 + Vector2(0, 13)
-			draw_colored_polygon(PackedVector2Array([crown, crown.lerp(tip, 0.56) - Vector2(0, 9), tip,
+			battlefield_backdrop.draw_colored_polygon(PackedVector2Array([crown, crown.lerp(tip, 0.56) - Vector2(0, 9), tip,
 				crown.lerp(tip, 0.65) + Vector2(0, 4)]), Color("4D8259").lightened(i * 0.035))
 
 func draw_volcano_surroundings():
 	var time := Time.get_ticks_msec() * 0.001
 	for side: float in [0.0, 1.0]:
 		var mountain := Vector2(285 + side * 574, 87)
-		draw_colored_polygon(PackedVector2Array([mountain + Vector2(-96, 185), mountain + Vector2(-30, 26),
+		battlefield_backdrop.draw_colored_polygon(PackedVector2Array([mountain + Vector2(-96, 185), mountain + Vector2(-30, 26),
 			mountain + Vector2(-16, 0), mountain + Vector2(20, 4), mountain + Vector2(40, 35),
 			mountain + Vector2(84, 183)]), Color("6F4B51"))
 		var lava := PackedVector2Array([mountain + Vector2(1, 5), mountain + Vector2(2, 42),
 			mountain + Vector2(-13, 78), mountain + Vector2(-6, 111), mountain + Vector2(-31, 161)])
-		draw_polyline(lava, Color("9B5149"), 12.0, true)
-		draw_polyline(lava, Color("F39356"), 5.0, true)
-		draw_polyline(lava, Color("FFD595", 0.62 + sin(time * 2.0) * 0.18), 2.0, true)
+		battlefield_backdrop.draw_polyline(lava, Color("9B5149"), 12.0, true)
+		battlefield_backdrop.draw_polyline(lava, Color("F39356"), 5.0, true)
+		battlefield_backdrop.draw_polyline(lava, Color("FFD595", 0.62 + sin(time * 2.0) * 0.18), 2.0, true)
 		for i in 8:
 			var life := fposmod(time * 0.34 + i / 8.0, 1.0)
 			var ember := mountain + Vector2(sin(i * 3.3 + time) * (12 + 26 * life), -life * 72)
-			draw_circle(ember, 2.0, Color("FFE5AA", 1.0 - life), true, -1.0, true)
+			battlefield_backdrop.draw_circle(ember, 2.0, Color("FFE5AA", 1.0 - life), true, -1.0, true)
 
-func draw_battlefield_tile(tile: Rect2, x: int, y: int, theme: int, palette: Array):
+func draw_battlefield_tile(tile: Rect2, x: int, y: int, theme: int, palette: Array,
+		canvas: CanvasItem, hover: float = 0.0, press: float = 0.0):
 	var terrain: Color = palette[TerrainColor.PLAYER_TILE] if y >= 3 else palette[TerrainColor.ENEMY_TILE]
 	if (x + y) % 2 == 0:
 		terrain = terrain.lightened(0.10)
-	var hover := hover_strength(tile)
-	var base := terrain.lerp(palette[TerrainColor.HOVER], hover * 0.68).darkened(press_strength(tile) * 0.14)
+	var base := terrain.lerp(palette[TerrainColor.HOVER], hover * 0.68).darkened(press * 0.14)
 	var grid: Color = palette[TerrainColor.GRID]
-	draw_board_rect(tile, base.darkened(0.09 * (1.0 - float(y) / (ROWS - 1))))
-	draw_board_rect(tile, grid.lerp(PURPLE, hover * 0.80), 1.0)
+	draw_board_rect(tile, base.darkened(0.09 * (1.0 - float(y) / (ROWS - 1))), 0.0, canvas)
+	draw_board_rect(tile, grid.lerp(PURPLE, hover * 0.80), 1.0, canvas)
 	if theme == Battlefield.FOREST:
-		draw_forest_tile_details(tile, x, y)
+		draw_forest_tile_details(tile, x, y, canvas)
 	else:
-		draw_terrain_mark(tile, x, y, theme, grid)
+		draw_terrain_mark(tile, x, y, theme, grid, canvas)
 	if y == 3:
-		draw_line(project_board(tile.position), project_board(tile.position + Vector2(tile.size.x, 0)), grid.darkened(0.12), 2.0)
+		canvas.draw_line(project_board(tile.position), project_board(tile.position + Vector2(tile.size.x, 0)), grid.darkened(0.12), 2.0)
 
-func draw_forest_tile_details(tile: Rect2, x: int, y: int):
+func draw_forest_tile_details(tile: Rect2, x: int, y: int, canvas: CanvasItem):
 	var corner := tile.position + Vector2(9 + (x * 11 + y * 7) % 23, 54)
 	var moss := Color("526C43", 0.45)
 	for i in range(3):
-		draw_line(project_board(corner + Vector2(i * 3, 0)), project_board(corner + Vector2(i * 4 - 4, -5 - (i % 2) * 3)), moss, 1.0, true)
+		canvas.draw_line(project_board(corner + Vector2(i * 3, 0)), project_board(corner + Vector2(i * 4 - 4, -5 - (i % 2) * 3)), moss, 1.0, true)
 	if (x * 3 + y * 5) % 4 == 0:
 		var stone := project_board(tile.position + Vector2(50, 14))
-		draw_circle(stone + Vector2(0, 1), 4.5, Color("657258", 0.45))
-		draw_circle(stone, 3.5, Color("D7DCAC", 0.7))
+		canvas.draw_circle(stone + Vector2(0, 1), 4.5, Color("657258", 0.45))
+		canvas.draw_circle(stone, 3.5, Color("D7DCAC", 0.7))
 
-func draw_terrain_mark(tile: Rect2, x: int, y: int, theme: int, grid: Color):
+func draw_terrain_mark(tile: Rect2, x: int, y: int, theme: int, grid: Color, canvas: CanvasItem):
 	var point := tile.position + Vector2(10 + (x * 11 + y * 7) % 23, 49)
 	match theme:
 		Battlefield.CASTLE:
-			draw_line(project_board(point), project_board(point + Vector2(20, 0)), Color(grid, 0.52), 1.0, true)
-			draw_line(project_board(point + Vector2(7, -8)), project_board(point + Vector2(7, 0)), Color(grid, 0.52), 1.0)
+			canvas.draw_line(project_board(point), project_board(point + Vector2(20, 0)), Color(grid, 0.52), 1.0, true)
+			canvas.draw_line(project_board(point + Vector2(7, -8)), project_board(point + Vector2(7, 0)), Color(grid, 0.52), 1.0)
 		Battlefield.BEACH:
 			for i in 3:
 				var grain := project_board(point + Vector2(i * 6, (i % 2) * 4))
-				draw_circle(grain, 1.2, Color(grid, 0.55), true, -1.0, true)
+				canvas.draw_circle(grain, 1.2, Color(grid, 0.55), true, -1.0, true)
 		Battlefield.VOLCANO:
 			var crack := PackedVector2Array([project_board(point), project_board(point + Vector2(8, -5)),
 				project_board(point + Vector2(15, -3)), project_board(point + Vector2(21, -11))])
-			draw_polyline(crack, Color(grid, 0.76), 1.5, true)
+			canvas.draw_polyline(crack, Color(grid, 0.76), 1.5, true)
 			if (x + y) % 3 == 0:
-				draw_line(crack[1], crack[2], Color("EEA466", 0.8), 1.0, true)
+				canvas.draw_line(crack[1], crack[2], Color("EEA466", 0.8), 1.0, true)
 
 func get_equip_preview(u, s_name: String, s_tier: int) -> Dictionary:
 	var title = "%s %s" % [u.n, "*".repeat(u.s)]
@@ -2169,15 +2232,16 @@ func _draw():
 		return
 	var theme := battlefield_theme()
 	var palette: Array = BATTLEFIELD_PALETTES[theme]
-	draw_battlefield(theme, palette)
 	draw_paper_panel(Rect2(12, 32, 230, 251), Color("EFE0C6"), Color(PAPER_EDGE, 0.50))
 	var mp := mouse_pos
 
-	# Grid cells
-	for y in ROWS:
-		for x in COLS:
-			var r = Rect2(BO + Vector2(x, y) * CELL, Vector2(CELL, CELL))
-			draw_battlefield_tile(r, x, y, theme, palette)
+	# Only redraw tiles whose hover or press animation differs from the retained grid.
+	for tile in board_hover_rects:
+		var hover := hover_strength(tile)
+		var press := press_strength(tile)
+		if hover > 0.0 or press > 0.0:
+			var cell := Vector2i((tile.position - BO) / CELL)
+			draw_battlefield_tile(tile, cell.x, cell.y, theme, palette, self, hover, press)
 
 	# Bench
 	for i in 8:
