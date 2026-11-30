@@ -72,6 +72,20 @@ const LESSONS := [
 		"Your practice purchases and upgrades will reset when training ends."]
 ]
 const LOOT_WARNING_TIME := 0.9
+const PLACEMENT_EFFECT_TIME := 0.75
+const REROLL_CARD_TIME := 0.42
+const REROLL_CARD_STAGGER := 0.055
+const REROLL_FLIP_POINT := 0.48
+const REROLL_DURATION := REROLL_CARD_TIME + 4.0 * REROLL_CARD_STAGGER
+enum Battlefield { FOREST, CASTLE, BEACH, VOLCANO }
+enum TerrainColor { SKY, GROUND, ENEMY_TILE, PLAYER_TILE, GRID, HOVER, RIM }
+const BATTLEFIELD_NAMES := ["Forest Clearing", "Castle Courtyard", "Tidewater Beach", "Volcanic Basin"]
+const BATTLEFIELD_PALETTES := [
+	[Color("E5E9C7"), Color("B4BE8E"), Color("9BA57B"), Color("A7BA78"), Color("5D714E"), Color("EBECC2"), Color("856747")],
+	[Color("DEE4EE"), Color("A6AEC3"), Color("8A8CA4"), Color("AAB7CB"), Color("5F667F"), Color("EAF0FF"), Color("656C85")],
+	[Color("DAEFDF"), Color("E6C98E"), Color("CFAB72"), Color("E6C78B"), Color("93704C"), Color("FFF1C3"), Color("A87D4B")],
+	[Color("E9C6B2"), Color("AA7970"), Color("8C6469"), Color("AA8881"), Color("624450"), Color("FFD3A7"), Color("713E40")],
+]
 const QTE_DURATION := 0.75
 const QTE_GOLD_START := 0.275
 const QTE_GOLD_END := 0.475
@@ -242,6 +256,7 @@ var tutorial_lesson := 0
 var guide_tip_index := -1
 var hp := STARTING_HP
 var stage := 1
+var completed_rounds := 0
 var phase := "prep"
 var locked := false
 var notification_time := TOAST_DURATION
@@ -260,6 +275,8 @@ var selecting_merge := false
 var merge_locs := []
 var merge_hint := ""
 var texts := []
+var placement_effects: Dictionary[Vector2i, float] = {}
+var reroll_age := REROLL_DURATION
 var ctime := 0.0
 var qte = null
 var items_inv := []
@@ -437,12 +454,12 @@ func tutorial_target() -> Rect2:
 				if merge_locs.is_empty() else bench_rect(merge_locs.size() - 1)
 			)
 		Tutorial.LOOT:
-			var center := BO + Vector2(3.5, 2.5) * CELL
+			var center := board_center(Vector2(3, 2))
 			return Rect2(center - Vector2(20, 20), Vector2(40, 40))
 	return Rect2()
 
 func tutorial_click(p: Vector2):
-	if not tutorial_target().has_point(p):
+	if not pointer_hits(tutorial_target(), p):
 		return
 	match tutorial_step:
 		Tutorial.BUY:
@@ -495,6 +512,8 @@ func tutorial_click(p: Vector2):
 				finish_tutorial()
 
 func finish_tutorial(skipped: bool = false):
+	placement_effects.clear()
+	completed_rounds = 0
 	tutorial_step = Tutorial.DONE
 	phase = "prep"
 	qte = null
@@ -571,6 +590,7 @@ func roll_shop():
 		shop.append({"n": p[0], "t": p[1], "r": p[2], "s": 1, "it": []})
 
 func start_prep(advance: bool):
+	reroll_age = REROLL_DURATION
 	if not locked:
 		roll_shop()
 		roll_item_shop()
@@ -670,7 +690,7 @@ func _input(e):
 		mouse_pos = e.position
 		if phase == "prep":
 			for rect in hover_amounts:
-				if rect.has_point(mouse_pos):
+				if pointer_hits(rect, mouse_pos):
 					animate_press(rect)
 					break
 		click(e.position)
@@ -730,7 +750,7 @@ func click(p):
 			if bench_rect(i).has_point(p):
 				select_merge_unit(["b", i])
 				return
-		var cell := Vector2i(((Vector2(p) - BO) / CELL).floor())
+		var cell := Vector2i(((unproject_board(p) - BO) / CELL).floor())
 		if cell.x >= 0 and cell.x < COLS and cell.y >= 3 and cell.y < ROWS:
 			select_merge_unit(["g", board_anchor(cell)])
 		return
@@ -744,19 +764,21 @@ func click(p):
 			return
 	for i in item_shop.size():
 		if item_btn_rect(i).has_point(p):
-			buy_item(i)
+			if reroll_progress(i) >= REROLL_FLIP_POINT:
+				buy_item(i)
 			return
 	for o in orbs:
 		if loot_warning_time > 0.0:
 			break
-		if (BO + o * CELL + Vector2(32, 32)).distance_to(p) < 20:
+		if (board_center(o)).distance_to(p) < 20:
 			orbs.erase(o)
 			econ.collect_loot_orb()
 			msg = "Loot orb: +1 gold."
 			return
 	for i in 5:
 		if card_rect(i).has_point(p):
-			buy(i)
+			if reroll_progress(i) >= REROLL_FLIP_POINT:
+				buy(i)
 			return
 	for i in 5:
 		if btn_rect(i).has_point(p):
@@ -766,7 +788,7 @@ func click(p):
 		if bench_rect(i).has_point(p):
 			click_loc(["b", i])
 			return
-	var c = (p - BO) / CELL
+	var c = (unproject_board(p) - BO) / CELL
 	var cx = int(floor(c.x))
 	var cy = int(floor(c.y))
 	if c.x >= 0 and c.y >= 0 and cx < COLS and cy >= 3 and cy < ROWS:
@@ -842,6 +864,13 @@ func click_loc(l):
 			msg = "Board full: you can field %d units at level %d." % [level, level]
 		else:
 			msg = "That placement needs two free tiles side by side."
+	else:
+		if sel[0] == "g":
+			placement_effects.erase(sel[1])
+			if b != null:
+				placement_effects[sel[1]] = 0.0
+		if l[0] == "g":
+			placement_effects[l[1]] = 0.0
 	sel = null
 
 func buy(i):
@@ -869,6 +898,7 @@ func do_btn(i):
 			if econ.spend_gold(PlayerEconomy.REROLL_COST):
 				roll_shop()
 				roll_item_shop()
+				reroll_age = 0.0
 			else: msg = "Need %d gold." % PlayerEconomy.REROLL_COST
 		1:
 			locked = not locked
@@ -944,6 +974,7 @@ func start_battle():
 	loot_warning_time = 0.0
 	var practice := tutorial_step == Tutorial.START
 	cur_pve = not practice and stage in PVE_STAGES
+	reroll_age = REROLL_DURATION
 	phase = "combat"
 	units = []
 	texts = []
@@ -988,16 +1019,23 @@ func _process(dt):
 		notification_time = maxf(0.0, notification_time - dt)
 	loot_warning_time = maxf(0.0, loot_warning_time - dt)
 	press_time = maxf(0.0, press_time - dt)
+	reroll_age = minf(reroll_age + dt, REROLL_DURATION)
 	mouse_pos = get_viewport().get_mouse_position()
 	var can_hover: bool = phase == "prep" and get_viewport().get_visible_rect().has_point(mouse_pos)
 	for rect in hover_amounts:
 		var active := can_hover
 		if rect == SKIP_TUTORIAL:
 			active = tutorial_step != Tutorial.DONE
-		var target := 1.0 if active and rect.has_point(mouse_pos) else 0.0
+		var target := 1.0 if active and pointer_hits(rect, mouse_pos) else 0.0
 		hover_amounts[rect] = move_toward(hover_amounts[rect], target, dt * 7.0)
 	for t in texts: t.t -= dt
 	texts = texts.filter(func(t): return t.t > 0)
+	for cell in placement_effects.keys():
+		var age := placement_effects[cell] + float(dt)
+		if phase != "prep" or age >= PLACEMENT_EFFECT_TIME:
+			placement_effects.erase(cell)
+		else:
+			placement_effects[cell] = age
 	for p in projectiles: p.t += dt
 	projectiles = projectiles.filter(func(p): return p.t < p.dur)
 	queue_redraw()
@@ -1267,8 +1305,12 @@ func end_combat(a0, a1):
 	if hp <= 0: phase = "over"
 	elif stage > 10: phase = "over"
 	else:
+		completed_rounds += 1
 		phase = "prep"
 		start_prep(win)
+
+func battlefield_theme() -> int:
+	return (completed_rounds >> 1) % BATTLEFIELD_NAMES.size()
 
 # ---------- drawing ----------
 func T(p, s, size = 16, col = INK, w = -1.0, al = HORIZONTAL_ALIGNMENT_LEFT):
@@ -1316,9 +1358,16 @@ func draw_fantasy_unit(pos: Vector2, d: Dictionary, team: int = 0, anim_state: S
 
 	# Ground shadow & ground team ring
 	if show_team_ring:
-		draw_arc(pos + Vector2(0, 18), 18, 0, TAU, 24, Color(0, 0, 0, 0.3), 3.0)
-		var team_ring_col = Color("38b000") if team == 0 else Color("d9381e")
-		draw_arc(pos + Vector2(0, 18), 18, 0, TAU, 24, team_ring_col, 2.5)
+		var ground := pos + Vector2(0, 17)
+		draw_set_transform(ground + Vector2(6, 3), 0.0, Vector2(1.0, 0.36))
+		for radius in [24.0, 21.0, 18.0]:
+			draw_circle(Vector2.ZERO, radius, Color("272A1D", 0.12), true, -1.0, true)
+		draw_set_transform(ground, 0.0, Vector2(1.0, 0.43))
+		draw_circle(Vector2(0, 6), 18, Color("403A2B"), true, -1.0, true)
+		draw_circle(Vector2.ZERO, 18, Color("605B43"), true, -1.0, true)
+		var team_ring_col = Color("93CD70") if team == 0 else Color("E58464")
+		draw_arc(Vector2.ZERO, 17, 0, TAU, 32, team_ring_col, 2.0, true)
+		draw_set_transform(Vector2.ZERO)
 
 	match d.n:
 		"Squire":
@@ -1546,6 +1595,132 @@ func draw_paper_panel(rect: Rect2, fill: Color, edge: Color, shadow_height: floa
 	draw_rect(rect, edge, false, 1.0)
 	draw_line(rect.position + Vector2(2, 2), rect.position + Vector2(rect.size.x - 2, 2), Color(PAPER_HIGHLIGHT, 0.56))
 
+func draw_shop_price(rect: Rect2, cost: int, available: bool):
+	var fill := Color("F7D487") if available else Color("E8C2AF")
+	var text_color := Color("53340F") if available else Color("802C20")
+	draw_rect(rect, fill)
+	var coin := rect.position + Vector2(11, rect.size.y * 0.5)
+	draw_circle(coin, 4.5, text_color, true, -1.0, true)
+	draw_arc(coin, 2.8, 0, TAU, 12, fill, 1.0, true)
+	T(rect.position + Vector2(20, rect.size.y * 0.5 + 4.0), str(cost), 12, text_color)
+
+func reroll_progress(slot: int) -> float:
+	return clampf((reroll_age - slot * REROLL_CARD_STAGGER) / REROLL_CARD_TIME, 0.0, 1.0)
+
+func draw_reroll_card_back(bounds: Rect2, progress: float):
+	var turn := smoothstep(0.18, REROLL_FLIP_POINT, progress)
+	var width := lerpf(bounds.size.x, 3.0, turn)
+	var rise := sin(progress / REROLL_FLIP_POINT * PI) * minf(9.0, bounds.size.y * 0.17)
+	var card := Rect2(bounds.get_center() - Vector2(width * 0.5, bounds.size.y * 0.5 + rise),
+		Vector2(width, bounds.size.y))
+	draw_paper_panel(card, Color("554261"), Color("DDB978"), 4.0)
+	if width > 20.0:
+		draw_rect(card.grow(-4.0), Color("A58597"), false)
+		draw_gold_star(card.get_center(), minf(11.0, width * 0.3), true)
+
+func draw_reroll_shine(card: Rect2, progress: float, accent: Color, dramatic: bool = false):
+	var reveal := (progress - REROLL_FLIP_POINT) / (1.0 - REROLL_FLIP_POINT)
+	var glow := (1.0 - reveal) * (0.9 if dramatic else 0.64)
+	var x := lerpf(-32.0, card.size.x, reveal)
+	var start := maxf(0.0, x)
+	var end := minf(card.size.x, x + 32.0)
+	draw_rect(Rect2(card.position + Vector2(start, 1), Vector2(end - start, card.size.y - 2)),
+		Color(accent.lightened(0.62), glow * 0.30))
+	draw_rect(card.grow(-1.0), Color(accent.lightened(0.5), glow), false, 2.0)
+	if dramatic:
+		for i in 4:
+			var direction := Vector2.from_angle(-PI * 0.86 + i * TAU / 4.0)
+			var point := card.position + Vector2(36, 63) + direction * (18.0 + 16.0 * reveal)
+			var ray := Vector2(4.0, 0) * (1.0 - reveal)
+			var color := Color("FFF3C0", glow)
+			draw_line(point - ray, point + ray, color, 1.5, true)
+			draw_line(point - ray.orthogonal(), point + ray.orthogonal(), color, 1.5, true)
+
+func draw_unit_shop():
+	var tray := Rect2(242, 521, 756, 152 if locked else 142)
+	draw_paper_panel(tray, Color("353526"), Color("85805B"), 5.0)
+	draw_rect(Rect2(250, 501, 104, 20), Color("353526"))
+	T(Vector2(258, 516), "UNIT SHOP", 13, PAPER_HIGHLIGHT)
+	if locked:
+		T(Vector2(250, 666), "Locked for next round", 12, Color("F7D487"))
+	var bench_full := not bench.has(null)
+	var idle := Time.get_ticks_msec() / 1000.0
+	for i in shop.size():
+		var bounds: Rect2 = card_rect(i)
+		var hover := hover_strength(bounds)
+		var r := animated_rect(bounds, 4.0)
+		var offer = shop[i]
+		var reveal := reroll_progress(i)
+		if reveal < REROLL_FLIP_POINT:
+			draw_reroll_card_back(bounds, reveal)
+			continue
+		r.position.y -= 7.0 * (1.0 - smoothstep(REROLL_FLIP_POINT, 1.0, reveal))
+		if offer == null:
+			draw_rect(r, Color("4B4939"))
+			draw_rect(r.grow(-3), Color("828064"), false)
+			T(r.position + Vector2(0, 65), "Sold", 15, Color("D6CCAC"), r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		else:
+			var accent: Color = TIER_COL[offer.t - 1]
+			var frame := accent.darkened(0.42)
+			var paper := Color("F3E5C8").lerp(PAPER_HIGHLIGHT, hover)
+			draw_paper_panel(r, paper, frame.lerp(GOLD, hover * 0.65), 3.0 + hover * 2.0)
+			draw_rect(Rect2(r.position + Vector2(1, 1), Vector2(138, 25)), frame)
+			T(r.position + Vector2(9, 19), offer.n, 16, PAPER_HIGHLIGHT)
+			T(r.position + Vector2(95, 18), "Tier %d" % offer.t, 11, PAPER_HIGHLIGHT, 37, HORIZONTAL_ALIGNMENT_RIGHT)
+			var portrait := r.position + Vector2(36, 62)
+			draw_circle(portrait, 27, paper.lerp(accent, 0.22), true, -1.0, true)
+			draw_arc(portrait, 27, 0, TAU, 32, Color(frame, 0.46), 1.0, true)
+			draw_fantasy_unit(portrait + Vector2(0, 3), offer, 0, "idle", idle + i, 0.0, 1.0, false)
+			T(r.position + Vector2(71, 47), "Ranged" if offer.r else "Melee", 12)
+			T(r.position + Vector2(71, 64), "%d HP" % u_hp(offer), 11)
+			T(r.position + Vector2(71, 79), "%d AD" % u_ad(offer), 11)
+			var affordable: bool = gold >= offer.t
+			var footprint := "2 tiles" if unit_width(offer) == 2 else "1 tile"
+			var caption := "Bench full" if bench_full else ("Need gold" if not affordable else footprint)
+			draw_line(r.position + Vector2(8, 94), r.position + Vector2(132, 94), Color(frame, 0.28))
+			T(r.position + Vector2(9, 111), caption, 11, frame)
+			draw_shop_price(Rect2(r.position + Vector2(97, 98), Vector2(35, 16)), offer.t, affordable and not bench_full)
+			if reveal < 1.0:
+				draw_reroll_shine(r, reveal, GOLD if offer.t >= 4 else accent, offer.t >= 3)
+		if tutorial_step != Tutorial.DONE and (tutorial_step != Tutorial.BUY or i != 0):
+			draw_rect(r, Color(PARCH, 0.62))
+
+func draw_item_shop(practice: bool):
+	var tray := Rect2(12, 381, 236, 214)
+	draw_paper_panel(tray, Color("353526"), Color("85805B"), 5.0)
+	T(Vector2(20, 401), "ITEM SHOP", 14, PAPER_HIGHLIGHT)
+	if items_inv.size() >= 8:
+		T(Vector2(109, 401), "Inventory full", 12, Color("F7D487"))
+	for i in item_shop.size():
+		var bounds: Rect2 = item_btn_rect(i)
+		var hover := hover_strength(bounds)
+		var r := animated_rect(bounds, 1.0)
+		var offer = item_shop[i]
+		var reveal := reroll_progress(i)
+		if reveal < REROLL_FLIP_POINT:
+			draw_reroll_card_back(bounds, reveal)
+			continue
+		r.position.y -= 2.0 * (1.0 - smoothstep(REROLL_FLIP_POINT, 1.0, reveal))
+		if offer == null:
+			draw_rect(r, Color("4B4939"))
+			draw_rect(r, Color("828064"), false)
+			T(r.position + Vector2(11, 21), "Sold", 12, Color("D6CCAC"))
+		else:
+			var accent: Color = RARITY_COLS.get(offer.rarity, INK)
+			var paper := Color("F0DFC0").lerp(PAPER_HIGHLIGHT, hover)
+			draw_paper_panel(r, paper, accent.darkened(0.25), 2.0)
+			draw_rect(Rect2(r.position, Vector2(4, r.size.y)), accent)
+			T(r.position + Vector2(10, 14), offer.n, 12, INK, 135.0)
+			if offer.t > 1:
+				draw_unit_stars(r.position + Vector2(153, 10), offer.t, 3.5)
+			T(r.position + Vector2(10, 27), get_it_desc(offer.n, offer.t), 10, accent.darkened(0.45), 162.0)
+			draw_shop_price(Rect2(r.position + Vector2(174, 6), Vector2(38, 20)),
+				offer.cost, gold >= offer.cost and items_inv.size() < 8)
+			if reveal < 1.0:
+				draw_reroll_shine(r, reveal, accent)
+		if practice and (tutorial_step != Tutorial.BUY_ITEM or i != 0):
+			draw_rect(r, Color(PARCH, 0.62))
+
 func button(bounds: Rect2, label: String, col: Color):
 	var hover := hover_strength(bounds)
 	var r := animated_rect(bounds, 3.0)
@@ -1654,8 +1829,91 @@ func draw_spell_qte():
 	T(Vector2(gold_left - 20, 252), "PRESS NOW" if in_gold else "PERFECT WINDOW",
 		13, accent, gold_zone.size.x + 40, HORIZONTAL_ALIGNMENT_CENTER)
 
+# Narrow the far edge and compress depth while keeping the upper and lower rows horizontal.
+func board_scale(y: float) -> float:
+	return lerpf(0.80, 1.10, y / (ROWS * CELL))
+
+func project_board(point: Vector2) -> Vector2:
+	var local := point - BO
+	var center := COLS * CELL * 0.5
+	return BO + Vector2(center + (local.x - center) * board_scale(local.y), 30.0 + local.y * 0.86)
+
+func unproject_board(point: Vector2) -> Vector2:
+	var local := point - BO
+	var y := (local.y - 30.0) / 0.86
+	var center := COLS * CELL * 0.5
+	return BO + Vector2(center + (local.x - center) / board_scale(y), y)
+
+func board_center(cell: Vector2) -> Vector2:
+	return project_board(BO + (cell + Vector2(0.5, 0.5)) * CELL)
+
+func is_board_rect(rect: Rect2) -> bool:
+	return (
+		rect.size.y == CELL
+		and (rect.size.x == CELL or rect.size.x == 2 * CELL)
+		and (rect.position - BO).posmod(CELL) == Vector2.ZERO
+		and Rect2(BO, Vector2(COLS, ROWS) * CELL).encloses(rect)
+	)
+
+func pointer_hits(rect: Rect2, point: Vector2) -> bool:
+	return rect.has_point(unproject_board(point) if is_board_rect(rect) else point)
+
+func board_corners(rect: Rect2) -> PackedVector2Array:
+	return PackedVector2Array([
+		project_board(rect.position),
+		project_board(Vector2(rect.end.x, rect.position.y)),
+		project_board(rect.end),
+		project_board(Vector2(rect.position.x, rect.end.y))
+	])
+
+func draw_board_rect(rect: Rect2, color: Color, width: float = 0.0):
+	var corners := board_corners(rect)
+	if width > 0.0:
+		corners.append(corners[0])
+		draw_polyline(corners, color, width, true)
+	else:
+		draw_colored_polygon(corners, color)
+
+func draw_board_base(field: Rect2, rim_color: Color):
+	var rim := field.grow(7.0)
+	var corners := board_corners(rim)
+	var depth := Vector2(0, 13)
+	for i in range(4, 0, -1):
+		var spread := Vector2(i * 3.0, i * 2.0)
+		draw_colored_polygon(PackedVector2Array([
+			corners[0] + Vector2(-spread.x, 6),
+			corners[1] + Vector2(spread.x, 6),
+			corners[2] + depth + spread,
+			corners[3] + depth + Vector2(-spread.x, spread.y)
+		]), Color("20281B", 0.11))
+	draw_colored_polygon(PackedVector2Array([
+		corners[3], corners[2], corners[2] + depth, corners[3] + depth
+	]), rim_color.darkened(0.28))
+	draw_line(corners[3] + depth * 0.68, corners[2] + depth * 0.68, rim_color.lightened(0.08), 1.0, true)
+	draw_board_rect(rim, rim_color)
+	draw_board_rect(rim.grow(-2.0), rim_color.lightened(0.32), 1.0)
+
 func unit_footprint(cell: Vector2, unit: Dictionary) -> Rect2:
 	return Rect2(BO + cell * CELL, Vector2(unit_width(unit) * CELL, CELL))
+
+func draw_placement_smoke(footprint: Rect2, age: float):
+	if age < 0.08:
+		return
+	var progress := clampf((age - 0.08) / (PLACEMENT_EFFECT_TIME - 0.08), 0.0, 1.0)
+	var spread := 1.0 - pow(1.0 - progress, 3.0)
+	var opacity := lerpf(0.55, 1.0, smoothstep(0.0, 0.12, progress)) * (1.0 - smoothstep(0.18, 1.0, progress))
+	var center := project_board(footprint.get_center()) + Vector2(0, 17)
+	var smoke := Color("FAEBD5") if battlefield_theme() != Battlefield.VOLCANO else Color("F1C9B9")
+	for i in range(11):
+		var side := (i / 10.0) * 2.0 - 1.0
+		var drift := side * lerpf(11.0, footprint.size.x * 0.56, spread)
+		var puff := center + Vector2(drift, float(i % 3) * 3.0 - spread * (4.0 + (i % 4) * 2.0))
+		var radius := (7.0 + float(i % 4) * 1.8) * lerpf(0.9, 1.7, spread)
+		draw_set_transform(puff, 0.0, Vector2(1.0, 0.54))
+		draw_circle(Vector2(0, 3), radius, Color("5E4E43", opacity * 0.20), true, -1.0, true)
+		draw_circle(Vector2.ZERO, radius, Color(smoke, opacity * 0.32), true, -1.0, true)
+		draw_circle(Vector2(1, -3), radius * 0.72, Color(smoke.lightened(0.32), opacity * 0.32), true, -1.0, true)
+	draw_set_transform(Vector2.ZERO)
 
 func draw_forest_tree(base: Vector2, height: float, tint: Color):
 	draw_circle(base + Vector2(7, -3), height * 0.28, Color("1D351E", 0.20))
@@ -1680,12 +1938,26 @@ func draw_title_screen():
 	T(play.position + Vector2(20, 35), "Play", 23, INK)
 	T(play.position + Vector2(139, 34), "Enter", 14, Color("573F29"))
 
-func draw_forest_surroundings():
-	var sky := Color("E5E9C7")
-	var ground := Color("B4BE8E")
+func draw_battlefield(theme: int, palette: Array):
+	var sky: Color = palette[TerrainColor.SKY]
+	var ground: Color = palette[TerrainColor.GROUND]
+	var edge: Color = palette[TerrainColor.GRID]
 	draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(1280, 0), Vector2(1280, 720), Vector2(0, 720)]),
 		PackedColorArray([sky, sky, ground, ground]))
-	draw_rect(Rect2(8, 8, 1264, 704), Color("405637", 0.45), false, 1.0)
+	draw_rect(Rect2(8, 8, 1264, 704), Color(edge, 0.55), false, 1.0)
+	match theme:
+		Battlefield.FOREST:
+			draw_forest_surroundings()
+		Battlefield.CASTLE:
+			draw_castle_surroundings()
+		Battlefield.BEACH:
+			draw_beach_surroundings()
+		Battlefield.VOLCANO:
+			draw_volcano_surroundings()
+	draw_board_base(Rect2(BO, Vector2(COLS, ROWS) * CELL), palette[TerrainColor.RIM])
+	draw_paper_panel(Rect2(374, 425, 522, 84), edge.darkened(0.2), edge.darkened(0.45), 4.0)
+
+func draw_forest_surroundings():
 	draw_rect(Rect2(252, 0, 625, 516), Color("58784B", 0.22))
 
 	for i in range(9):
@@ -1702,30 +1974,113 @@ func draw_forest_surroundings():
 		draw_circle(Vector2(x, y), 5, Color("FFF0A7", glow * 0.24))
 		draw_circle(Vector2(x, y), 1.8, Color("FFF0A7", glow))
 
-	var field := Rect2(BO, Vector2(COLS, ROWS) * CELL)
-	draw_rect(field.grow(12), Color("293D2B", 0.25))
-	draw_paper_panel(field.grow(8), Color("524535"), Color("354430"), 5.0)
-	draw_rect(field.grow(4), Color("849143"), false, 2.0)
-	draw_paper_panel(Rect2(374, 425, 522, 84), Color("5F5B3B"), Color("3C4C35"), 4.0)
+func draw_castle_surroundings():
+	var mortar := Color("666C85")
+	var stone := Color("9299B0")
+	draw_rect(Rect2(250, 24, 644, 113), stone)
+	for row in 5:
+		for column in 16:
+			var brick := Rect2(251 + column * 40 + (row % 2) * 10, 27 + row * 21, 38, 19)
+			draw_rect(brick, stone.lightened(0.04 * ((row + column) % 3)))
+			draw_line(brick.position + Vector2(0, 19), brick.end, Color(mortar, 0.68))
+	for tower_x: float in [263.0, 816.0]:
+		draw_rect(Rect2(tower_x + 7, 43, 74, 319), Color("646A85", 0.40))
+		draw_rect(Rect2(tower_x, 39, 74, 309), stone)
+		for i in 3:
+			draw_rect(Rect2(tower_x + i * 26, 21, 20, 30), stone.lightened(0.14))
+		for y in range(68, 347, 23):
+			draw_line(Vector2(tower_x, y), Vector2(tower_x + 74, y), Color(mortar, 0.58))
+		draw_rect(Rect2(tower_x + 29, 68, 16, 34), Color("43485F"))
+		var banner := Vector2(tower_x + 37, 128)
+		draw_line(banner + Vector2(-25, 0), banner + Vector2(25, 0), Color("E9BA72"), 3.0)
+		draw_colored_polygon(PackedVector2Array([banner + Vector2(-19, 2), banner + Vector2(19, 2),
+			banner + Vector2(19, 74), banner + Vector2(0, 62), banner + Vector2(-19, 74)]), Color("793D59"))
+		draw_gold_star(banner + Vector2(0, 29), 10.0)
 
-func draw_forest_tile(tile: Rect2, x: int, y: int):
-	var grass := Color("A7BA78") if y >= 3 else Color("9BA57B")
+func draw_beach_surroundings():
+	var time := Time.get_ticks_msec() * 0.001
+	var coast := PackedVector2Array()
+	var sea := PackedVector2Array([Vector2(0, 8), Vector2(1280, 8)])
+	for i in range(33):
+		var x := i * 40.0
+		var y := 156.0 + sin(i * 0.35 + time * 0.65) * 14.0 + cos(i * 0.22) * 29.0
+		coast.append(Vector2(x, y))
+	for i in range(coast.size() - 1, -1, -1):
+		sea.append(coast[i])
+	draw_colored_polygon(sea, Color("6FBCB3"))
+	draw_polyline(coast, Color("FFF6DF"), 4.0, true)
+	for i in 22:
+		var x := float((i * 97 + 31) % 1270)
+		var y := float(22 + (i * 31) % 83) + sin(time + i) * 2.5
+		draw_line(Vector2(x, y), Vector2(x + 15 + (i % 4) * 6, y), Color("D7F5EA", 0.62), 1.5, true)
+	for palm in [Vector2(301, 350), Vector2(854, 326), Vector2(286, 477), Vector2(860, 445)]:
+		var crown: Vector2 = palm + Vector2(11, -66)
+		draw_line(palm, crown, Color("846044"), 7.0, true)
+		for i in 5:
+			var angle := -PI + i * PI / 4.0
+			var tip := crown + Vector2.from_angle(angle) * 32.0 + Vector2(0, 13)
+			draw_colored_polygon(PackedVector2Array([crown, crown.lerp(tip, 0.56) - Vector2(0, 9), tip,
+				crown.lerp(tip, 0.65) + Vector2(0, 4)]), Color("4D8259").lightened(i * 0.035))
+
+func draw_volcano_surroundings():
+	var time := Time.get_ticks_msec() * 0.001
+	for side: float in [0.0, 1.0]:
+		var mountain := Vector2(285 + side * 574, 87)
+		draw_colored_polygon(PackedVector2Array([mountain + Vector2(-96, 185), mountain + Vector2(-30, 26),
+			mountain + Vector2(-16, 0), mountain + Vector2(20, 4), mountain + Vector2(40, 35),
+			mountain + Vector2(84, 183)]), Color("6F4B51"))
+		var lava := PackedVector2Array([mountain + Vector2(1, 5), mountain + Vector2(2, 42),
+			mountain + Vector2(-13, 78), mountain + Vector2(-6, 111), mountain + Vector2(-31, 161)])
+		draw_polyline(lava, Color("9B5149"), 12.0, true)
+		draw_polyline(lava, Color("F39356"), 5.0, true)
+		draw_polyline(lava, Color("FFD595", 0.62 + sin(time * 2.0) * 0.18), 2.0, true)
+		for i in 8:
+			var life := fposmod(time * 0.34 + i / 8.0, 1.0)
+			var ember := mountain + Vector2(sin(i * 3.3 + time) * (12 + 26 * life), -life * 72)
+			draw_circle(ember, 2.0, Color("FFE5AA", 1.0 - life), true, -1.0, true)
+
+func draw_battlefield_tile(tile: Rect2, x: int, y: int, theme: int, palette: Array):
+	var terrain: Color = palette[TerrainColor.PLAYER_TILE] if y >= 3 else palette[TerrainColor.ENEMY_TILE]
 	if (x + y) % 2 == 0:
-		grass = grass.lightened(0.10)
+		terrain = terrain.lightened(0.10)
 	var hover := hover_strength(tile)
-	var base := grass.lerp(Color("EBECC2"), hover * 0.68).darkened(press_strength(tile) * 0.14)
-	draw_rect(tile, base)
-	draw_rect(tile, Color("5D714E").lerp(PURPLE, hover * 0.60), false, 1.0)
+	var base := terrain.lerp(palette[TerrainColor.HOVER], hover * 0.68).darkened(press_strength(tile) * 0.14)
+	var grid: Color = palette[TerrainColor.GRID]
+	draw_board_rect(tile, base.darkened(0.09 * (1.0 - float(y) / (ROWS - 1))))
+	draw_board_rect(tile, grid.lerp(PURPLE, hover * 0.80), 1.0)
+	if theme == Battlefield.FOREST:
+		draw_forest_tile_details(tile, x, y)
+	else:
+		draw_terrain_mark(tile, x, y, theme, grid)
+	if y == 3:
+		draw_line(project_board(tile.position), project_board(tile.position + Vector2(tile.size.x, 0)), grid.darkened(0.12), 2.0)
+
+func draw_forest_tile_details(tile: Rect2, x: int, y: int):
 	var corner := tile.position + Vector2(9 + (x * 11 + y * 7) % 23, 54)
 	var moss := Color("526C43", 0.45)
 	for i in range(3):
-		draw_line(corner + Vector2(i * 3, 0), corner + Vector2(i * 4 - 4, -5 - (i % 2) * 3), moss, 1.0, true)
+		draw_line(project_board(corner + Vector2(i * 3, 0)), project_board(corner + Vector2(i * 4 - 4, -5 - (i % 2) * 3)), moss, 1.0, true)
 	if (x * 3 + y * 5) % 4 == 0:
-		var stone := tile.position + Vector2(50, 14)
+		var stone := project_board(tile.position + Vector2(50, 14))
 		draw_circle(stone + Vector2(0, 1), 4.5, Color("657258", 0.45))
 		draw_circle(stone, 3.5, Color("D7DCAC", 0.7))
-	if y == 3:
-		draw_line(tile.position, tile.position + Vector2(tile.size.x, 0), Color("55634C"), 2.0)
+
+func draw_terrain_mark(tile: Rect2, x: int, y: int, theme: int, grid: Color):
+	var point := tile.position + Vector2(10 + (x * 11 + y * 7) % 23, 49)
+	match theme:
+		Battlefield.CASTLE:
+			draw_line(project_board(point), project_board(point + Vector2(20, 0)), Color(grid, 0.52), 1.0, true)
+			draw_line(project_board(point + Vector2(7, -8)), project_board(point + Vector2(7, 0)), Color(grid, 0.52), 1.0)
+		Battlefield.BEACH:
+			for i in 3:
+				var grain := project_board(point + Vector2(i * 6, (i % 2) * 4))
+				draw_circle(grain, 1.2, Color(grid, 0.55), true, -1.0, true)
+		Battlefield.VOLCANO:
+			var crack := PackedVector2Array([project_board(point), project_board(point + Vector2(8, -5)),
+				project_board(point + Vector2(15, -3)), project_board(point + Vector2(21, -11))])
+			draw_polyline(crack, Color(grid, 0.76), 1.5, true)
+			if (x + y) % 3 == 0:
+				draw_line(crack[1], crack[2], Color("EEA466", 0.8), 1.0, true)
 
 func get_equip_preview(u, s_name: String, s_tier: int) -> Dictionary:
 	var title = "%s %s" % [u.n, "*".repeat(u.s)]
@@ -1812,7 +2167,9 @@ func _draw():
 	if title_open:
 		draw_title_screen()
 		return
-	draw_forest_surroundings()
+	var theme := battlefield_theme()
+	var palette: Array = BATTLEFIELD_PALETTES[theme]
+	draw_battlefield(theme, palette)
 	draw_paper_panel(Rect2(12, 32, 230, 251), Color("EFE0C6"), Color(PAPER_EDGE, 0.50))
 	var mp := mouse_pos
 
@@ -1820,7 +2177,7 @@ func _draw():
 	for y in ROWS:
 		for x in COLS:
 			var r = Rect2(BO + Vector2(x, y) * CELL, Vector2(CELL, CELL))
-			draw_forest_tile(r, x, y)
+			draw_battlefield_tile(r, x, y, theme, palette)
 
 	# Bench
 	for i in 8:
@@ -1838,9 +2195,11 @@ func _draw():
 
 	# Combat or Board units
 	if phase == "combat":
-		for u in units:
+		var render_units := units.duplicate()
+		render_units.sort_custom(func(a, b): return a.pos.y < b.pos.y)
+		for u in render_units:
 			if u.hp <= 0: continue
-			var c = BO + u.pos * CELL + Vector2(32, 32)
+			var c = board_center(u.pos)
 			token(c, u.d, u.team, u.anim_state, u.anim_timer, u.attack_anim, u.facing)
 			# Health & Mana bars above token
 			draw_rect(Rect2(c + Vector2(-24, -48), Vector2(48, 5)), INK)
@@ -1853,8 +2212,8 @@ func _draw():
 		# Flying combat projectiles
 		for p in projectiles:
 			var curr_pos = p.from.lerp(p.to, clampf(p.t / p.dur, 0.0, 1.0))
-			var screen_p = BO + curr_pos * CELL + Vector2(32, 32)
-			var dir = (p.to - p.from).normalized()
+			var screen_p = board_center(curr_pos)
+			var dir = (board_center(p.to) - board_center(p.from)).normalized()
 			match p.type:
 				"arrow":
 					var tail = screen_p - dir * 14.0
@@ -1876,46 +2235,50 @@ func _draw():
 			T(BO + Vector2(0, -16), "ENEMY FORMATION", 13, Color("8E3627"))
 			for enemy in enemy_formation:
 				var footprint := unit_footprint(enemy.pos, enemy.d).grow(-2)
-				draw_rect(footprint, Color(RED, 0.14))
-				draw_rect(footprint, Color(RED, 0.45), false, 1.0)
+				draw_board_rect(footprint, Color(RED, 0.14))
+				draw_board_rect(footprint, Color(RED, 0.45), 1.0)
 				var idle = Time.get_ticks_msec() / 1000.0 * 2.5 + enemy.pos.x
-				token(footprint.get_center(), enemy.d, 1, "idle", idle, 0.0, -1.0)
-		for k in board:
+				token(project_board(footprint.get_center()), enemy.d, 1, "idle", idle, 0.0, -1.0)
+		var render_cells := board.keys()
+		render_cells.sort_custom(func(a, b): return a.y < b.y)
+		for k in render_cells:
 			var idle_t = Time.get_ticks_msec() / 1000.0 * 2.5 + k.x * 2.0 + k.y
 			var footprint := unit_footprint(Vector2(k), board[k]).grow(-2)
 			if unit_width(board[k]) == 2:
-				draw_rect(footprint, Color(PURPLE, 0.14))
-				draw_rect(footprint, Color(PURPLE, 0.48), false, 1.0)
+				draw_board_rect(footprint, Color(PURPLE, 0.14))
+				draw_board_rect(footprint, Color(PURPLE, 0.48), 1.0)
 			if sel == ["g", k] or merge_locs.has(["g", k]):
-				draw_rect(footprint, PURPLE, false, 3.0)
-			token(footprint.get_center(), board[k], 0, "idle", idle_t, 0.0, 1.0)
+				draw_board_rect(footprint, PURPLE, 3.0)
+			var age: float = placement_effects.get(k, PLACEMENT_EFFECT_TIME)
+			var fall := clampf(age / 0.08, 0.0, 1.0)
+			var landing_offset := Vector2(0, -12.0 * (1.0 - fall * fall))
+			token(project_board(footprint.get_center()) + landing_offset, board[k], 0, "idle", idle_t, 0.0, 1.0)
+			if age < PLACEMENT_EFFECT_TIME:
+				draw_placement_smoke(footprint, age)
 
 	for t in texts:
-		T(BO + t.p * CELL + Vector2(-20, 20 - (0.8 - t.t) * 40), t.s, 22, t.c, 80, HORIZONTAL_ALIGNMENT_CENTER)
+		T(board_center(t.p) + Vector2(-52, -12 - (0.8 - t.t) * 40), t.s, 22, t.c, 80, HORIZONTAL_ALIGNMENT_CENTER)
 
-	# Unit Shop Cards
-	for i in 5:
-		var bounds = card_rect(i)
-		var hover := hover_strength(bounds)
-		var r := animated_rect(bounds, 5.0)
-		var c = shop[i]
-		draw_paper_panel(r, Color("EFDFC1").lerp(PAPER_HIGHLIGHT, hover * 0.8), PAPER_EDGE, 4.0 + hover * 3.0)
-		if c != null:
-			draw_rect(Rect2(r.position + Vector2(1, 1), Vector2(138, 27)), TIER_COL[c.t - 1].darkened(0.32))
-			T(r.position + Vector2(8, 20), c.n, 15, PARCH)
-			draw_unit_stars(r.position + Vector2(105, 14), c.t, 4.0)
-			var role := "Ranged" if c.r else "Melee"
-			T(r.position + Vector2(10, 55), "%s / 2 tiles" % role if unit_width(c) == 2 else role, 15)
-			T(r.position + Vector2(10, 75), "HP %d  AD %d" % [u_hp(c), u_ad(c)], 15)
-			T(r.position + Vector2(10, 105), "%d gold" % c.t, 18, Color("87520E") if gold >= c.t else RED)
-		else:
-			T(r.position + Vector2(0, 65), "sold", 16, INK, 140, HORIZONTAL_ALIGNMENT_CENTER)
-		if tutorial_step != Tutorial.DONE and (tutorial_step != Tutorial.BUY or i != 0):
-			draw_rect(r, Color(PARCH, 0.62))
+	draw_unit_shop()
+	if tutorial_step == Tutorial.DONE:
+		var location_label := Rect2(1012, 539, 218, 30)
+		var location_color: Color = palette[TerrainColor.GRID]
+		draw_paper_panel(location_label, location_color.darkened(0.22), location_color, 3.0)
+		T(location_label.position + Vector2(0, 20), BATTLEFIELD_NAMES[theme], 14,
+			PAPER_HIGHLIGHT, location_label.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 	# Buttons
 	for i in 5:
 		button(btn_rect(i), BTNS[i] + (" [ON]" if i == 1 and locked else ""), PURPLE.lightened(0.4) if i == 4 else GOLD.lightened(0.3))
+		if i == 0 and reroll_age < REROLL_DURATION:
+			var center := animated_rect(btn_rect(i), 3.0).position + Vector2(28, 23)
+			var angle := reroll_age / REROLL_DURATION * TAU * 1.5
+			draw_arc(center, 8, angle, angle + PI * 1.55, 20, INK, 1.7, true)
+			var tip := center + Vector2.from_angle(angle + PI * 1.55) * 8.0
+			var tangent := Vector2.from_angle(angle + PI * 1.55).orthogonal()
+			draw_colored_polygon(PackedVector2Array([tip + tangent * 3.0,
+				tip - tangent * 3.0 + tangent.orthogonal() * 3.0,
+				tip - tangent * 3.0 - tangent.orthogonal() * 3.0]), INK)
 		if tutorial_step != Tutorial.DONE and not tutorial_target().intersects(btn_rect(i)):
 			draw_rect(animated_rect(btn_rect(i), 3.0), Color(PARCH, 0.62))
 	if phase == "prep" and (tutorial_step == Tutorial.DONE or tutorial_step == Tutorial.MERGE):
@@ -1938,25 +2301,7 @@ func _draw():
 	if not practice:
 		draw_guide()
 
-	# Item Shop
-	T(Vector2(20, 392), "ITEM SHOP", 14)
-	for i in item_shop.size():
-		var bounds = item_btn_rect(i)
-		var hover := hover_strength(bounds)
-		var r := animated_rect(bounds, 2.0)
-		var it = item_shop[i]
-		var col = RARITY_COLS.get(it.rarity, INK) if it != null else INK
-		draw_paper_panel(r, Color("E9D6B6").lerp(PAPER_HIGHLIGHT, hover * 0.8), col, 2.0 + hover)
-		if it != null:
-			draw_rect(Rect2(r.position.x, r.position.y, 6, r.size.y), col)
-			var stars = "*".repeat(it.t)
-			var lbl = "%s %s (%dg)" % [it.n, stars, it.cost]
-			T(r.position + Vector2(10, 15), lbl, 12, INK)
-			T(r.position + Vector2(10, 27), get_it_desc(it.n, it.t), 10, col.darkened(0.2), 200.0)
-		else:
-			T(r.position + Vector2(10, 20), "sold", 13, INK)
-		if practice and (tutorial_step != Tutorial.BUY_ITEM or i != 0):
-			draw_rect(r, Color(PARCH, 0.62))
+	draw_item_shop(practice)
 
 	# Item Inventory
 	T(Vector2(900, 364), "ITEMS (click one, then a unit)", 14)
@@ -1979,7 +2324,7 @@ func _draw():
 
 	# Loot orbs
 	for o in orbs:
-		var oc = BO + o * CELL + Vector2(32, 32)
+		var oc = board_center(o)
 		if loot_warning_time > 0.0:
 			var progress := 1.0 - loot_warning_time / LOOT_WARNING_TIME
 			draw_circle(oc, 18, Color(GOLD, 0.22 + progress * 0.36))
@@ -2029,7 +2374,11 @@ func _draw():
 		draw_tutorial_guide()
 		button(SKIP_TUTORIAL, "Skip Tutorial", Color("F4D795"))
 	var target := tutorial_target()
-	if target.has_area():
+	if is_board_rect(target):
+		var pulse := 0.70 + 0.30 * sin(Time.get_ticks_msec() / 135.0)
+		draw_board_rect(target.grow(2.0), Color("905313"), 5.0)
+		draw_board_rect(target.grow(2.0), Color(GOLD, pulse), 3.0)
+	elif target.has_area():
 		var pulse := 0.70 + 0.30 * sin(Time.get_ticks_msec() / 135.0)
 		draw_rect(target.grow(3.0), Color("905313"), false, 5.0)
 		draw_rect(target.grow(3.0), Color(GOLD, pulse), false, 3.0)
@@ -2046,7 +2395,7 @@ func _draw():
 
 	if phase == "prep":
 		for i in shop.size():
-			if card_rect(i).has_point(mp) and shop[i] != null:
+			if reroll_progress(i) >= REROLL_FLIP_POINT and card_rect(i).has_point(mp) and shop[i] != null:
 				var offer = shop[i]
 				tip = get_unit_hover_info(offer, false, false)
 				tip.col = TIER_COL[offer.t - 1].lightened(0.47)
@@ -2067,7 +2416,7 @@ func _draw():
 
 		# Check board unit hover for equip preview
 		if tip == null:
-			var c = (mp - BO) / CELL
+			var c = (unproject_board(mp) - BO) / CELL
 			var cx = int(floor(c.x))
 			var cy = int(floor(c.y))
 			if c.x >= 0 and c.y >= 0 and cx < COLS and cy >= 3 and cy < ROWS:
@@ -2078,7 +2427,7 @@ func _draw():
 	# Item shop button hover
 	if tip == null and phase == "prep":
 		for i in item_shop.size():
-			if item_btn_rect(i).has_point(mp) and item_shop[i] != null:
+			if reroll_progress(i) >= REROLL_FLIP_POINT and item_btn_rect(i).has_point(mp) and item_shop[i] != null:
 				var it = item_shop[i]
 				var rar = it.rarity
 				var r_col = RARITY_COLS.get(rar, GOLD)
@@ -2124,7 +2473,7 @@ func _draw():
 		if phase == "combat":
 			for u in units:
 				if u.hp <= 0: continue
-				var c = BO + u.pos * CELL + Vector2(32, 32)
+				var c = board_center(u.pos)
 				if (c - mp).length() < 24.0:
 					tip = get_unit_hover_info(u, true)
 					break
@@ -2134,7 +2483,7 @@ func _draw():
 					tip = get_unit_hover_info(bench[i], false)
 					break
 			if tip == null:
-				var c = (mp - BO) / CELL
+				var c = (unproject_board(mp) - BO) / CELL
 				var cx = int(floor(c.x))
 				var cy = int(floor(c.y))
 				if c.x >= 0 and c.y >= 0 and cx < COLS and cy >= 3 and cy < ROWS:
