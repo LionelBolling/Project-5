@@ -44,37 +44,37 @@ This feature delivers an expanded, tactical item roster with a rarity structure,
 #### Common Items (Cost: 3g)
 | Item | Stat / Effect | Tier 1 (1 copy) | Tier 2 (2 copies) | Tier 3 (3 copies) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Sword** | Flat AD | +10 AD | +24 AD | +55 AD |
-| **Vest** | Flat HP | +150 HP | +350 HP | +750 HP |
+| **Sword** | Flat Attack Damage | +10 Attack Damage | +24 Attack Damage | +55 Attack Damage |
+| **Vest** | Flat Health | +150 Health | +350 Health | +750 Health |
 | **Chainmail** | Flat Armor | +30 Armor | +70 Armor | +150 Armor |
-| **Null Cloak** | Flat MR | +30 MR | +70 MR | +150 MR |
-| **Swift Blade** | Flat Attack Speed | +20% AS | +45% AS | +95% AS |
+| **Null Cloak** | Flat Magic Resist | +30 Magic Resist | +70 Magic Resist | +150 Magic Resist |
+| **Swift Blade** | Flat Attack Speed | +20% Attack Speed | +45% Attack Speed | +95% Attack Speed |
 
 #### Uncommon Items (Cost: 4g)
 | Item | Stat / Effect | Tier 1 | Tier 2 | Tier 3 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Amp** | % AD | +20% AD | +45% AD | +95% AD |
+| **Amp** | % Attack Damage | +20% Attack Damage | +45% Attack Damage | +95% Attack Damage |
 | **Reinforced Plate** | % Armor | +25% Armor | +55% Armor | +110% Armor |
-| **Rune Cloak** | % MR | +25% MR | +55% MR | +110% MR |
-| **Longbow** | Attack Range | +30% (+1 tile) | +60% (+1 tile) | +120% (+2 tiles) |
-| **Orb** | Starting Mana | +40 Start Mana | +70 Start Mana | +100 Start Mana |
-| **Catalyst** | Mana on Attack | +5 Mana / atk | +10 Mana / atk | +18 Mana / atk |
-| **Mana Ward** | Mana on Hit Taken | +5 Mana / hit | +10 Mana / hit | +18 Mana / hit |
-| **Leech** | Lifesteal & Spellvamp | 20% Leech | 40% Leech | 75% Leech |
-| **Warhorn** | Proximity Aura (1 tile) | +15% AD/AP/AS | +25% AD/AP/AS | +45% AD/AP/AS |
-| **Sunder Dagger** | HBTU: Shred (3s) | -20% Armor & MR | -35% Armor & MR | -55% Armor & MR |
-| **Frost Shard** | HBTU: Attack Slow (2.5s)| -25% AS | -40% AS | -60% AS |
-| **Thorn Carapace** | ATU: Attacker Slow (2.5s)| -20% AS | -35% AS | -50% AS |
-| **Sunfire Cloak** | Aura: Burn & Heal Cut | 3% max HP/s, 50% anti-heal | 5% max HP/s | 8% max HP/s |
+| **Rune Cloak** | % Magic Resist | +25% Magic Resist | +55% Magic Resist | +110% Magic Resist |
+| **Longbow** | Attack Range | +1 Attack Range | +1 Attack Range | +2 Attack Range |
+| **Orb** | Starting Mana | +40 Starting Mana | +70 Starting Mana | +100 Starting Mana |
+| **Catalyst** | Mana on Attack | +5 Mana per attack | +10 Mana per attack | +18 Mana per attack |
+| **Mana Ward** | Mana on Hit Taken | +5 Mana when hit | +10 Mana when hit | +18 Mana when hit |
+| **Leech** | Lifesteal & Spellvamp | +20% Lifesteal | +40% Lifesteal | +75% Lifesteal |
+| **Warhorn** | Proximity Aura (1 tile) | +15% Attack Speed to nearby allies | +25% Attack Speed to nearby allies | +45% Attack Speed to nearby allies |
+| **Sunder Dagger** | On-Hit: Resist Shred (3s) | Attacks shred 20% enemy resists | Attacks shred 35% enemy resists | Attacks shred 55% enemy resists |
+| **Frost Shard** | On-Hit: Attack Slow (2.5s)| Attacks slow enemy Attack Speed by 25% | Attacks slow enemy Attack Speed by 40% | Attacks slow enemy Attack Speed by 60% |
+| **Thorn Carapace** | When Attacked: Slow Attacker (2.5s)| Attackers lose 20% Attack Speed | Attackers lose 35% Attack Speed | Attackers lose 50% Attack Speed |
+| **Sunfire Cloak** | Aura: Burn & Heal Cut | Aura: Burn nearby enemies for 3% HP/s | Aura: Burn nearby enemies for 5% HP/s | Aura: Burn nearby enemies for 8% HP/s |
 
 #### Rare Items (Cost: 6g)
 | Item | Stat / Effect | Tier 1 | Tier 2 | Tier 3 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Thunder Charm** | On-Hit Magic Burst (3s CD)| +60 Magic Damage | +140 Magic Damage | +260 Magic Damage |
-| **Bramble Mail** | ATU: Reflect (1s CD) | Reflect 35% damage taken | Reflect 65% damage | Reflect 100% damage |
-| **Giant Slayer** | Tank Buster | +20% Dmg (+50% vs >1000 HP)| +35% (+75% vs >1000 HP) | +55% (+120% vs >1000 HP)|
-| **Barrier Gem** | Emergency Shield (<30% HP)| 35% max HP shield (4s) | 60% max HP shield (4s) | 100% max HP shield (4s)|
-| **Sorcerer's Crown**| AP & Spell Crit | +35 AP, Spells can Crit | +75 AP, Spells can Crit | +140 AP, Spells can Crit |
+| **Thunder Charm** | On-Hit Magic Burst (3s CD)| Attacks deal 60 bonus magic damage | Attacks deal 140 bonus magic damage | Attacks deal 260 bonus magic damage |
+| **Bramble Mail** | When Attacked: Reflect (1s CD) | When hit: reflect 35% damage taken | When hit: reflect 65% damage taken | When hit: reflect 100% damage taken |
+| **Giant Slayer** | Tank Buster | +20% Damage (+50% vs high HP) | +35% Damage (+75% vs high HP) | +55% Damage (+120% vs high HP) |
+| **Barrier Gem** | Emergency Shield (<30% HP)| Gain 35% HP shield below 30% HP | Gain 60% HP shield below 30% HP | Gain 100% HP shield below 30% HP |
+| **Sorcerer's Crown**| AP & Spell Crit | +35 Ability Power; spells can crit | +75 Ability Power; spells can crit | +140 Ability Power; spells can crit |
 
 ---
 
@@ -123,7 +123,7 @@ This feature delivers an expanded, tactical item roster with a rarity structure,
 - [ ] Physical damage applies Armor reduction: $100 \times \frac{100}{100 + \text{Armor}}$.
 - [ ] Magic damage applies MR reduction and AP scaling.
 - [ ] Attack cooldown decreases with Attack Speed.
-- [ ] HBTU / ATU debuff application triggers and expires after duration.
+- [ ] On-hit / When-attacked debuff application triggers and expires after duration.
 - [ ] Barrier Gem triggers shield once per battle when HP drops below 30%.
 
 **Playtest Checks:**
@@ -143,5 +143,5 @@ This feature delivers an expanded, tactical item roster with a rarity structure,
 - [ ] Duplicate merge-on-unit functionality working without consuming extra unit item slots.
 - [ ] Expanded stat pipeline in `stats(d)` computes Armor, MR, AP, AS, Range, Mana, Leech, and Crits.
 - [ ] Combat simulation applies physical and magical mitigation formulas.
-- [ ] Trigger effects (HBTU, ATU, Auras, Shield, Burn) function in combat.
+- [ ] Trigger effects (On-hit, When attacked, Auras, Shield, Burn) function in combat.
 - [ ] Playable directly in `docs/main.gd` with clean UI feedback and stat sheet updates.
