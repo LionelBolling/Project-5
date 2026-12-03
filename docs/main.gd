@@ -90,6 +90,18 @@ const BATTLEFIELD_PALETTES := [
 const QTE_DURATION := 0.75
 const QTE_GOLD_START := 0.275
 const QTE_GOLD_END := 0.475
+const QTE_GOOD_START := 0.15 # presses before this are "too early": cast at baseline power, no bonus
+const QTE_GOOD_BONUS := 0.15
+const QTE_PERFECT_BONUS := 0.30
+const QTE_SHIELD_PCT := 0.06 # Good/Perfect: caster gains a shield of this fraction of max HP
+const QTE_PERFECT_STUN := 0.5 # Perfect: seconds the spell target is stunned
+const QTE_WORLD_SPEED := 0.35 # battle speed while a prompt is open
+const MANA_TAKEN_SCALE := 1.0 # mana gained per 1% of max HP lost
+const MANA_TAKEN_MIN := 1.0
+const MANA_TAKEN_MAX := 15.0
+const LOSS_DAMAGE_BASE := 2
+const LOSS_DAMAGE_PER_UNIT := 2
+const LOSS_DAMAGE_CAP := 10
 const MERGE_BUTTON := Rect2(900, 490, 230, 32)
 const MERGE_SELECT_PANEL := Rect2(430, 144, 420, 80)
 const MERGE_CONFIRM_PANEL := Rect2(430, 298, 420, 124)
@@ -276,10 +288,11 @@ var selecting_merge := false
 var merge_locs := []
 var merge_hint := ""
 var texts := []
-var placement_effects: Dictionary[Vector2i, float] = {}
+var placement_effects: Dictionary = {}
 var reroll_age := REROLL_DURATION
 var ctime := 0.0
 var qte = null
+var qte_queue := []
 var items_inv := []
 var sel_item := -1
 var orbs := []
@@ -289,12 +302,12 @@ var aura_timer := 0.0
 var mouse_pos := Vector2.ZERO
 var projectiles := []
 var hover_amounts := {}
-var board_hover_rects: Dictionary[Rect2, bool] = {}
+var board_hover_rects: Dictionary = {}
 var battlefield_backdrop: Node2D
 var battlefield_grid: Node2D
 var drawn_battlefield := -1
 var scenery_refresh_time := 0.0
-var shop_stat_labels: Dictionary[String, Vector2i] = {}
+var shop_stat_labels: Dictionary = {}
 var pressed_rect := Rect2()
 var press_time := 0.0
 
@@ -534,6 +547,7 @@ func finish_tutorial(skipped: bool = false):
 	tutorial_step = Tutorial.DONE
 	phase = "prep"
 	qte = null
+	qte_queue.clear()
 	cur_pve = false
 	board.clear()
 	bench.fill(null)
@@ -999,6 +1013,7 @@ func start_battle():
 	ctime = 0.0
 	aura_timer = 0.0
 	qte = null
+	qte_queue.clear()
 	for k in board:
 		make_unit(board[k], 0, Vector2(k) + Vector2((unit_width(board[k]) - 1) * 0.5, 0), 1.0)
 	for enemy in enemy_formation:
@@ -1055,7 +1070,7 @@ func _process(dt):
 		texts = texts.filter(func(t): return t.t > 0)
 	if not placement_effects.is_empty():
 		for cell in placement_effects.keys():
-			var age := placement_effects[cell] + float(dt)
+			var age: float = placement_effects[cell] + float(dt)
 			if phase != "prep" or age >= PLACEMENT_EFFECT_TIME:
 				placement_effects.erase(cell)
 			else:
@@ -1073,6 +1088,7 @@ func apply_damage(victim, attacker, raw_dmg, is_magic) -> float:
 		elif not is_magic and deb.type == "armor_shred": res *= (1.0 - deb.val)
 	var mult = 100.0 / (100.0 + maxf(0.0, res))
 	var dmg = maxf(1.0, raw_dmg * mult)
+	var taken: float = dmg
 
 	if victim.shield > 0.0:
 		if victim.shield >= dmg:
@@ -1083,7 +1099,8 @@ func apply_damage(victim, attacker, raw_dmg, is_magic) -> float:
 			victim.shield = 0.0
 
 	victim.hp -= dmg
-	victim.mana = minf(100.0, victim.mana + 6.0 + victim.mana_taken)
+	var mana_gain: float = clampf(taken / maxf(1.0, victim.mx) * 100.0 * MANA_TAKEN_SCALE, MANA_TAKEN_MIN, MANA_TAKEN_MAX)
+	victim.mana = minf(100.0, victim.mana + mana_gain + victim.mana_taken)
 
 	# Barrier Gem check
 	if victim.effects.has("Barrier Gem") and not victim.barrier_used and victim.hp > 0:
@@ -1121,7 +1138,14 @@ func check_auras():
 				if a.team == u.team and a.hp > 0 and u.pos.distance_to(a.pos) <= 1.5:
 					a.debuffs.append({"type": "as_buff", "val": wh.warhorn, "t": 1.2})
 
+func is_stunned(u) -> bool:
+	for deb in u.debuffs:
+		if deb.type == "stun": return true
+	return false
+
 func sim(dt):
+	var real_dt: float = dt
+	if qte != null: dt *= QTE_WORLD_SPEED
 	ctime += dt
 	aura_timer += dt
 	if aura_timer >= 1.0:
@@ -1139,8 +1163,9 @@ func sim(dt):
 		return
 
 	if qte != null:
-		qte.t += dt * (0.4 if tutorial_step == Tutorial.FIGHT else 1.0)
-		if qte.t > QTE_DURATION: resolve_qte(0.0, "")
+		qte.t += real_dt * (0.4 if tutorial_step == Tutorial.FIGHT else 1.0)
+		if qte.u.hp <= 0 or is_stunned(qte.u) or qte.t >= QTE_DURATION:
+			resolve_qte("miss")
 
 	for u in units:
 		if u.hp <= 0: continue
@@ -1159,6 +1184,9 @@ func sim(dt):
 
 	for u in units:
 		if u.hp <= 0 or u.cast: continue
+		if is_stunned(u):
+			u.anim_state = "idle"
+			continue
 		var tgt = nearest(u)
 		if tgt == null: continue
 		if u.mana >= 100.0:
@@ -1234,13 +1262,27 @@ func sim(dt):
 
 func do_cast(u, tgt):
 	u.mana = 0.0
-	if u.team == 0 and qte == null:
-		u.cast = true
-		qte = {"u": u, "t": 0.0}
+	if u.team == 0:
+		u.cast = true # frozen until its prompt resolves
+		if qte == null: start_qte(u)
+		else: qte_queue.append(u)
 	else:
 		apply_cast(u, tgt, 0.0)
 
-func apply_cast(u, tgt, bonus):
+func start_qte(u):
+	qte = {"u": u, "t": 0.0}
+
+func next_qte():
+	while not qte_queue.is_empty():
+		var nxt = qte_queue.pop_front()
+		if nxt.hp > 0 and not is_stunned(nxt):
+			start_qte(nxt)
+			return
+		nxt.cast = false
+		if nxt.hp > 0:
+			nxt.mana = 100.0
+
+func apply_cast(u, tgt, bonus, stun_time := 0.0):
 	if tgt == null or tgt.hp <= 0: tgt = nearest(u)
 	if tgt == null: return
 	u.anim_state = "attack"
@@ -1268,27 +1310,53 @@ func apply_cast(u, tgt, bonus):
 		if e.team != u.team and e.hp > 0 and e != tgt and e.pos.distance_to(tgt.pos) < 1.6:
 			apply_damage(e, u, raw_spell_dmg * 0.4, true)
 
+	if stun_time > 0.0 and tgt.hp > 0:
+		tgt.debuffs.append({"type": "stun", "val": 0.0, "t": stun_time})
+		pop(tgt.pos + Vector2(0, -0.4), "STUN!", GOLD)
+
 	var txt = "CRIT!" if is_crit else ("POW!" if bonus > 0 else "SHING!")
 	pop(tgt.pos, txt, PURPLE if is_crit else (RED if bonus > 0 else GOLD))
 
 func qte_press():
 	if qte == null: return
-	if qte_in_gold(qte.t): resolve_qte(0.3, "PERFECT!")
-	else: resolve_qte(0.15, "Good")
+	if qte.t < QTE_GOOD_START: resolve_qte("early")
+	elif qte_in_gold(qte.t): resolve_qte("perfect")
+	else: resolve_qte("good")
 
 func qte_in_gold(time: float) -> bool:
 	return time >= QTE_GOLD_START and time <= QTE_GOLD_END
 
-func resolve_qte(bonus, label):
+# grade: "perfect", "good", "early" or "miss". Early and miss cast at baseline power (no penalty).
+func resolve_qte(grade: String):
 	var u = qte.u
 	u.cast = false
 	qte = null
-	if u.hp <= 0: return
-	if label != "": pop(u.pos + Vector2(0, -0.6), label, PURPLE)
-	apply_cast(u, nearest(u), bonus)
+	if u.hp > 0 and is_stunned(u):
+		u.mana = 100.0
+	elif u.hp > 0:
+		var bonus := 0.0
+		var stun := 0.0
+		var shield_pct := 0.0
+		match grade:
+			"perfect":
+				bonus = QTE_PERFECT_BONUS
+				stun = QTE_PERFECT_STUN
+				shield_pct = QTE_SHIELD_PCT
+				pop(u.pos + Vector2(0, -0.6), "PERFECT!", PURPLE)
+			"good":
+				bonus = QTE_GOOD_BONUS
+				shield_pct = QTE_SHIELD_PCT
+				pop(u.pos + Vector2(0, -0.6), "Good", PURPLE)
+			"early":
+				pop(u.pos + Vector2(0, -0.6), "Too early", RED)
+		if shield_pct > 0.0:
+			u.shield += u.mx * shield_pct
+		apply_cast(u, nearest(u), bonus, stun)
+	next_qte()
 
 func end_combat(a0, a1):
 	qte = null
+	qte_queue.clear()
 	if tutorial_step == Tutorial.FIGHT:
 		phase = "prep"
 		texts.clear()
@@ -1307,7 +1375,7 @@ func end_combat(a0, a1):
 	var payout := econ.settle_round(win, base)
 	var res = "WIN" if win else "LOSS"
 	if not win:
-		var dmg = mini(8, 2 + a1)
+		var dmg = mini(LOSS_DAMAGE_CAP, LOSS_DAMAGE_BASE + LOSS_DAMAGE_PER_UNIT * a1)
 		hp -= dmg
 		res += " (-%d HP)" % dmg
 	msg = "%s. +%d gold (%d base, %d interest, %d streak)." % [res, payout.total_gold, payout.base, payout.interest, payout.streak_bonus]
@@ -1707,7 +1775,7 @@ func draw_unit_shop():
 			if not shop_stat_labels.has(offer_name):
 				var base = stats(offer)
 				shop_stat_labels[offer_name] = Vector2i(int(base.hp), int(base.ad))
-			var labels := shop_stat_labels[offer_name]
+			var labels: Vector2i = shop_stat_labels[offer_name]
 			T(r.position + Vector2(71, 64), "%d HP" % labels.x, 11)
 			T(r.position + Vector2(71, 79), "%d AD" % labels.y, 11)
 			var affordable: bool = gold >= offer.t
@@ -1844,7 +1912,7 @@ func draw_spell_qte():
 	draw_paper_panel(panel, Color("302338"), accent, 6.0)
 	draw_paper_panel(key, accent if in_gold else Color("F5E8D4"), Color("917092"), 3.0)
 	T(key.position + Vector2(0, 18), "SPACE", 14, INK, key.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-	T(Vector2(512, 177), "Press when the marker reaches gold", 16, PAPER_HIGHLIGHT)
+	T(Vector2(512, 177), "%s casts! Wait for gold" % qte.u.d.n, 16, PAPER_HIGHLIGHT)
 
 	draw_rect(track.grow(2), Color("76647C"))
 	draw_rect(track, Color("19131F"))
@@ -1864,6 +1932,21 @@ func draw_spell_qte():
 	draw_colored_polygon(diamond, Color.WHITE)
 	T(Vector2(gold_left - 20, 252), "PRESS NOW" if in_gold else "PERFECT WINDOW",
 		13, accent, gold_zone.size.x + 40, HORIZONTAL_ALIGNMENT_CENTER)
+	if not qte_queue.is_empty():
+		T(Vector2(panel.position.x, panel.end.y + 18), "+%d more casting next" % qte_queue.size(),
+			13, PAPER_HIGHLIGHT, panel.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Mark the casting unit on the board so the prompt is tied to it.
+	var caster = qte.u
+	if caster.hp > 0:
+		var cp := board_center(caster.pos)
+		var pulse := 0.6 + 0.4 * sin(Time.get_ticks_msec() / 90.0)
+		draw_line(Vector2(panel.get_center().x, panel.end.y), cp - Vector2(0, 38), Color(accent, 0.35), 2.0, true)
+		draw_arc(cp, 36.0, 0.0, TAU, 40, Color(INK, 0.55), 6.0, true)
+		draw_arc(cp, 36.0, 0.0, TAU, 40, Color(accent, pulse), 3.0, true)
+		var tag := Rect2(cp + Vector2(-27, -66), Vector2(54, 20))
+		draw_paper_panel(tag, accent if in_gold else Color("F5E8D4"), Color("917092"), 2.0)
+		T(tag.position + Vector2(0, 15), "SPACE", 12, INK, tag.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 # Narrow the far edge and compress depth while keeping the upper and lower rows horizontal.
 func board_scale(y: float) -> float:
